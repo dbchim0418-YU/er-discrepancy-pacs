@@ -4,6 +4,10 @@ show_image()는 uint8 배열을 받아 화면에 보여준다.
 - 확대·축소: 마우스 휠 / 이동: 드래그 / 초기화: 더블클릭 또는 '화면 초기화' 버튼
 - compare를 주면 원본과 결과를 나란히 보여준다(주연이 처리 결과 비교에 사용).
 - roi를 주면 그 영역을 빨간 사각형으로 표시한다(Issue #5).
+- 영상은 PNG로 압축해 보낸다(binary_string=True). 숫자 배열로 보내면 한 장에 수 MB라
+  슬라이더를 움직일 때마다 화면이 끊겼다(주연 측정: 1024 영상 1.5MB → 0.63MB).
+  대신 마우스를 올렸을 때 픽셀 값은 표시되지 않는다. 값은 ROI 통계로 확인한다.
+- 영상 칸 배경은 어둡게(#0E1012) 둔다. 판독실 PACS처럼 영상만 잘 보이게 (주연 디자인 시안).
   형식은 imaging/roi.py와 같은 {"x", "y", "w", "h"}(픽셀, 왼쪽 위 기준)이고,
   검사도 같은 validate_roi()를 써서 통계 영역과 화면 표시 영역이 항상 같게 한다.
 """
@@ -24,7 +28,9 @@ _PLOT_CONFIG = {
 }
 
 
-ROI_COLOR = "#FF4B4B"
+ROI_COLOR = "#FF5A4E"      # 주연 디자인 시안: 영상 위 ROI 표시
+VIEWER_BG = "#0E1012"      # 영상 칸 배경
+VIEWER_TEXT = "#A7ADB5"    # 영상 칸 제목 글자
 
 
 def roi_rect_shape(roi: dict) -> dict:
@@ -45,15 +51,19 @@ def roi_rect_shape(roi: dict) -> dict:
 
 
 def _figure(image: np.ndarray, title: str, roi: Optional[dict] = None):
-    fig = px.imshow(image, color_continuous_scale="gray", zmin=0, zmax=255)
+    # binary_string=True: 숫자 배열 대신 PNG(무손실)로 보내 전송량을 줄인다.
+    fig = px.imshow(image, zmin=0, zmax=255, binary_string=True)
+    fig.update_traces(hovertemplate="x: %{x}<br>y: %{y}<extra></extra>")  # PNG라 픽셀 값은 없음
     fig.update_layout(
-        title=title,
+        title=dict(text=title, font=dict(color=VIEWER_TEXT, size=13)),
         dragmode="pan",
-        coloraxis_showscale=False,
+        paper_bgcolor=VIEWER_BG,
+        plot_bgcolor=VIEWER_BG,
         margin=dict(l=0, r=0, t=40 if title else 0, b=0),
     )
-    fig.update_xaxes(showticklabels=False)
-    fig.update_yaxes(showticklabels=False)
+    axis = dict(showticklabels=False, ticks="", showgrid=False, zeroline=False, showline=False)
+    fig.update_xaxes(**axis)
+    fig.update_yaxes(**axis)
     if roi is not None:
         fig.add_shape(**roi_rect_shape(roi))
     return fig
