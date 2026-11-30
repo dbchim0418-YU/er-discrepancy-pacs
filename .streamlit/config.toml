@@ -1,0 +1,20 @@
+# 화면 테마와 공통 설정. 주인: 채민 (모든 페이지에 적용되므로 바꿀 때는 PR 리뷰 2명)
+# 비밀 값은 여기 넣지 않는다. 비밀 값은 secrets.toml(GitHub에 올리지 않음)에만.
+
+[theme]
+base = "light"
+primaryColor = "#0F766E"              # 강조색(버튼·탭·선택): 의료용 청록
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F1F5F9"  # 입력칸·카드 배경
+textColor = "#0F172A"
+borderColor = "#E2E8F0"
+baseRadius = "0.6rem"
+
+[theme.sidebar]
+backgroundColor = "#0F2A44"           # 사이드바: 남색
+secondaryBackgroundColor = "#17395A"
+textColor = "#E2E8F0"
+borderColor = "#17395A"
+
+[client]
+toolbarMode = "minimal"               # 오른쪽 위 Deploy 버튼 등 개발용 메뉴 숨김

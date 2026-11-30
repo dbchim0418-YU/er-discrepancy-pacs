@@ -277,3 +277,24 @@ def test_cannot_reassign_after_reading_started(db):
     db.put("cases/C-0001", {"case_id": "C-0001", "state": "FINAL_IN_PROGRESS"})
     with pytest.raises(C.TransitionError, match="판독 시작 전"):
         C.assign_radiologist(db, ADMIN, "C-0001", "rad1")
+
+
+# ----- 홈 화면 할 일 요약 -----
+
+def test_home_summary_by_role():
+    now = VISIT + dt.timedelta(days=2)
+    rows = [
+        {"state": "RECEIVED", "created_by": "er1", "assigned_radiologist_uid": None},
+        {"state": "RECEIVED", "created_by": "er2", "assigned_radiologist_uid": "rad1"},
+        {"state": "PRELIM_DONE", "created_by": "er1", "assigned_radiologist_uid": "rad1"},
+        {"state": "FINAL_IN_PROGRESS", "assigned_radiologist_uid": "rad1"},
+        {"state": "NEEDS_CALLBACK", "assigned_radiologist_uid": "rad1", "discrepancy_grade": "major",
+         "callback_due_at": now - dt.timedelta(hours=1)},
+        {"state": "NEEDS_CALLBACK", "assigned_radiologist_uid": "rad2", "discrepancy_grade": "major",
+         "callback_due_at": now + dt.timedelta(hours=5)},
+    ]
+    values = lambda user: [m["value"] for m in C.home_summary(rows, user, now)]
+    assert values(ER) == [1, 2, 1]
+    assert values(RAD) == [1, 1, 1]
+    assert values(ADMIN) == [1, 2, 1]
+    assert all(len(C.home_summary([], u, now)) == 3 for u in (ER, RAD, ADMIN))
