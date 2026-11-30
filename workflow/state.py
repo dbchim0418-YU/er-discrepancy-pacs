@@ -6,6 +6,7 @@
 구조 (PR #7 리뷰에서 합의)
 - 사람이 하는 전환: check_transition() / can_transition()으로 검사한다. 화면용 change_state()가 쓴다.
 - 시스템이 하는 전환(불일치 판정 결과): judged_state() / rejudged_state()로 다음 상태를 계산한다.
+- 완료된 케이스의 최종 판독 수정: check_final_edit()로 수정할 수 있는 사람인지 먼저 검사한다.
   최종 판독 저장·수정 함수 안에서만 쓴다. 사람이 이 전환을 요청하면 check_transition()이 거절한다.
 """
 from __future__ import annotations
@@ -54,16 +55,18 @@ REJUDGE_STATES = (FINAL_DONE, NEEDS_REVIEW, NEEDS_CALLBACK, CALLBACK_DONE, CLOSE
 
 
 # ----- 사람이 하는 전환 (docs/state_rules.md 3절 전환표) -----
-# (현재 상태, 다음 상태) → (허용 역할, 추가 조건 검사 함수)
-# 검사 함수는 (case, user, payload)를 받아 통과하면 None, 막으면 이유 문구를 돌려준다.
+# (현재 상태, 다음 상태) → (허용 역할, 케이스 조건 검사, 입력 검사)
+# - 케이스 조건: (case, user)를 보고 판단. 담당 판독의, 영상 수처럼 "버튼을 보여 줄지"에도 쓰는 조건
+# - 입력 검사: payload를 보고 판단. 소견, 확인 메모, 재연락 결과처럼 "버튼을 누른 뒤" 확인하는 값
+# 검사 함수는 통과하면 None, 막으면 이유 문구를 돌려준다.
 
-def _needs_image_and_prelim(case: dict, user: dict, payload: dict) -> Optional[str]:
+def _has_image(case: dict, user: dict) -> Optional[str]:
     if case.get("image_count", 0) < 1:
         return "영상을 1장 이상 등록해야 예비 판독을 완료할 수 있습니다."
-    return _valid_reading(payload.get("prelim"), "예비 소견")
+    return None
 
 
-def _needs_assigned_radiologist(case: dict, user: dict, payload: dict) -> Optional[str]:
+def _is_assigned_radiologist(case: dict, user: dict) -> Optional[str]:
     assigned = case.get("assigned_radiologist_uid")
     if not assigned:
         return "아직 담당 판독의가 배정되지 않았습니다. 관리자에게 배정을 요청하세요."
@@ -72,18 +75,22 @@ def _needs_assigned_radiologist(case: dict, user: dict, payload: dict) -> Option
     return None
 
 
-def _needs_assigned_and_final(case: dict, user: dict, payload: dict) -> Optional[str]:
-    return _needs_assigned_radiologist(case, user, payload) or _valid_reading(payload.get("final"), "최종 판독")
+def _prelim_input(payload: dict) -> Optional[str]:
+    return _valid_reading(payload.get("prelim"), "예비 소견")
 
 
-def _needs_review_memo(case: dict, user: dict, payload: dict) -> Optional[str]:
+def _final_input(payload: dict) -> Optional[str]:
+    return _valid_reading(payload.get("final"), "최종 판독")
+
+
+def _memo_input(payload: dict) -> Optional[str]:
     memo = payload.get("memo")
     if not isinstance(memo, str) or not memo.strip():
         return "확인 메모를 작성해야 종료할 수 있습니다."
     return None
 
 
-def _needs_callback_result(case: dict, user: dict, payload: dict) -> Optional[str]:
+def _callback_input(payload: dict) -> Optional[str]:
     result = payload.get("callback_result")
     if result == "no_answer":
         return "부재는 재연락 완료가 아닙니다. 시도 기록만 남기고 다시 연락해야 합니다."
@@ -92,24 +99,34 @@ def _needs_callback_result(case: dict, user: dict, payload: dict) -> Optional[st
     return None
 
 
-_HUMAN_TRANSITIONS: dict[tuple[str, str], tuple[tuple[str, ...], Optional[Callable]]] = {
-    (RECEIVED, PRELIM_DONE): (("er",), _needs_image_and_prelim),
-    (PRELIM_DONE, FINAL_IN_PROGRESS): (("radiologist",), _needs_assigned_radiologist),
-    (FINAL_IN_PROGRESS, FINAL_DONE): (("radiologist",), _needs_assigned_and_final),
-    (NEEDS_REVIEW, CLOSED): (("er",), _needs_review_memo),
-    (NEEDS_CALLBACK, CALLBACK_DONE): (("er",), _needs_callback_result),
-    (CALLBACK_DONE, CLOSED): (("admin",), None),
+_HUMAN_TRANSITIONS: dict[tuple[str, str], tuple[tuple[str, ...], Optional[Callable], Optional[Callable]]] = {
+    (RECEIVED, PRELIM_DONE): (("er",), _has_image, _prelim_input),
+    (PRELIM_DONE, FINAL_IN_PROGRESS): (("radiologist",), _is_assigned_radiologist, None),
+    (FINAL_IN_PROGRESS, FINAL_DONE): (("radiologist",), _is_assigned_radiologist, _final_input),
+    (NEEDS_REVIEW, CLOSED): (("er",), None, _memo_input),
+    (NEEDS_CALLBACK, CALLBACK_DONE): (("er",), None, _callback_input),
+    (CALLBACK_DONE, CLOSED): (("admin",), None, None),
 }
 
 
-def check_transition(case: dict, to_state: str, user: Optional[dict], payload: Optional[dict] = None) -> Optional[str]:
+def check_transition(
+    case: dict,
+    to_state: str,
+    user: Optional[dict],
+    payload: Optional[dict] = None,
+    check_inputs: bool = True,
+) -> Optional[str]:
     """사람이 요청한 상태 전환을 검사한다. 허용되면 None, 막히면 화면에 보여 줄 이유 문구.
 
-    case     케이스 정보. 사용하는 키: state(필수), assigned_radiologist_uid, image_count
-    to_state 바꾸려는 상태
-    user     로그인한 사용자 {uid, role, ...}
-    payload  전환에 필요한 입력. 예비 판독 완료 {"prelim": 소견}, 최종 판독 완료 {"final": 소견},
-             확인 필요 → 종료 {"memo": 확인 메모}, 재연락 {"callback_result": 결과}
+    case          케이스 정보. 사용하는 키: state(필수), assigned_radiologist_uid, image_count
+    to_state      바꾸려는 상태
+    user          로그인한 사용자 {uid, role, ...}
+    payload       전환에 필요한 입력. 예비 판독 완료 {"prelim": 소견}, 최종 판독 완료 {"final": 소견},
+                  확인 필요 → 종료 {"memo": 확인 메모}, 재연락 {"callback_result": 결과}
+    check_inputs  False면 입력(payload) 검사를 건너뛴다. 버튼을 보여 줄지 정할 때 쓴다.
+                  (소견을 입력하기 전에도 "예비 판독 완료" 버튼은 보여야 하므로. PR #14 리뷰)
+
+    상태 변경은 채민의 core.cases.update_case_state()가 expected_state로 중복 클릭을 한 번 더 막는다.
     """
     payload = payload or {}
     current = case.get("state")
@@ -119,30 +136,64 @@ def check_transition(case: dict, to_state: str, user: Optional[dict], payload: O
     if to_state not in STATE_LABELS:
         return f"알 수 없는 상태입니다: {to_state!r}"
     if current == to_state:
-        # 버튼을 두 번 누른 경우. 실제 DB 저장에서는 트랜잭션으로 한 번 더 막는다(3절).
         return "이미 처리된 요청입니다."
 
     rule = _HUMAN_TRANSITIONS.get((current, to_state))
     if rule is None:
         return _rejection_reason(current, to_state)
 
-    roles, extra_check = rule
+    roles, case_check, input_check = rule
     try:
         require_role(*roles, user=user)
     except PermissionError as exc:
         return str(exc)
 
-    if extra_check is not None:
-        return extra_check(case, user, payload)
+    if case_check is not None:
+        reason = case_check(case, user)
+        if reason:
+            return reason
+    if check_inputs and input_check is not None:
+        return input_check(payload)
     return None
 
 
-def can_transition(case: dict, to_state: str, user: Optional[dict], payload: Optional[dict] = None) -> bool:
-    """check_transition()의 결과를 참·거짓으로만 돌려준다. (버튼을 보여 줄지 정할 때)"""
-    return check_transition(case, to_state, user, payload) is None
+def can_transition(
+    case: dict,
+    to_state: str,
+    user: Optional[dict],
+    payload: Optional[dict] = None,
+    check_inputs: bool = True,
+) -> bool:
+    """check_transition()의 결과를 참·거짓으로만 돌려준다.
+
+    버튼을 보여 줄지 정할 때는 check_inputs=False로 부른다. 입력 검사는 버튼을 누른 뒤 check_transition()으로 한다.
+    """
+    return check_transition(case, to_state, user, payload, check_inputs) is None
+
+
+# ----- 완료된 케이스의 최종 판독 수정 (PR #14 리뷰) -----
+
+def check_final_edit(case: dict, user: Optional[dict]) -> Optional[str]:
+    """최종 판독을 수정할 수 있는지 검사한다. 허용되면 None, 막히면 이유 문구.
+
+    최종 판독이 끝난 상태(REJUDGE_STATES)에서, 배정된 판독의 본인만 수정할 수 있다. (docs/state_rules.md 4절)
+    저장 함수(update_final)는 rejudged_state()를 부르기 전에 반드시 이 검사를 먼저 한다.
+    """
+    current = case.get("state")
+    if current not in REJUDGE_STATES:
+        label = STATE_LABELS.get(current, current)
+        return f"'{label}' 상태에서는 최종 판독을 수정할 수 없습니다. 최종 판독을 완료한 뒤에만 수정할 수 있습니다."
+    try:
+        require_role("radiologist", user=user)
+    except PermissionError as exc:
+        return str(exc)
+    return _is_assigned_radiologist(case, user)
 
 
 # ----- 시스템이 하는 전환 (불일치 판정 결과) -----
+
+_GRADE_RANK = {GRADE_MINOR: 1, GRADE_MAJOR: 2}
+
 
 def judged_state(grade: Optional[str]) -> str:
     """판정 결과에 따른 다음 상태. 일치(None) → 종료, 경미 → 확인 필요, 중대 → 재연락 필요."""
@@ -155,14 +206,40 @@ def judged_state(grade: Optional[str]) -> str:
     raise ValueError(f"알 수 없는 판정 등급입니다: {grade!r}")
 
 
-def rejudged_state(current_state: str, grade: Optional[str]) -> str:
-    """최종 판독을 수정한 뒤 다시 판정했을 때의 다음 상태. (docs/state_rules.md 2절)
+def is_new_discrepancy(new_result: Optional[dict], previous_result: Optional[dict]) -> bool:
+    """수정 후 판정(new)이 이전 판정(previous)에 없던 "새로운" 불일치인지.
 
-    최종 판독이 끝난 상태에서만 수정할 수 있다. 종료된 케이스도 새로 불일치가 생기면 다시 열린다.
+    판정 결과는 compare_readings()의 반환값({"grade", "fields"} 또는 None)이다.
+    - 이번에 일치 → 새 불일치 아님
+    - 이전에 일치였는데 이번에 불일치 → 새 불일치
+    - 등급이 올라감(경미 → 중대) → 새 불일치
+    - 이전에 없던 항목이 달라짐(예: 이전엔 finding만, 이번엔 side도) → 새 불일치
+    """
+    if new_result is None:
+        return False
+    if previous_result is None:
+        return True
+    if _GRADE_RANK[new_result["grade"]] > _GRADE_RANK[previous_result["grade"]]:
+        return True
+    return bool(set(new_result["fields"]) - set(previous_result["fields"]))
+
+
+def rejudged_state(current_state: str, new_result: Optional[dict], previous_result: Optional[dict]) -> str:
+    """최종 판독을 수정한 뒤 다시 판정했을 때의 다음 상태. (docs/state_rules.md 2절, PR #14 리뷰)
+
+    - 다시 비교해서 일치 → 종료
+    - 아직 처리 중인 케이스(최종 판독 완료·확인 필요·재연락 필요) → 새 판정 그대로
+    - 이미 처리가 끝난 케이스(재연락 완료·종료) → "새로" 생긴 불일치일 때만 다시 연다.
+      같은 불일치에서 크기만 고친 경우처럼 새 불일치가 아니면 상태를 유지한다.
+      (예: 없음 → 있음·좌·작음으로 재연락까지 끝났는데 크기만 큼으로 고침 → 같은 내용으로 또 연락하지 않음)
     """
     if current_state not in REJUDGE_STATES:
         raise ValueError(f"'{STATE_LABELS.get(current_state, current_state)}' 상태에서는 최종 판독을 수정할 수 없습니다.")
-    return judged_state(grade)
+    if new_result is None:
+        return CLOSED
+    if current_state in (CALLBACK_DONE, CLOSED) and not is_new_discrepancy(new_result, previous_result):
+        return current_state
+    return judged_state(new_result["grade"])
 
 
 def change_state(case_id: str, to_state: str, user: dict, payload: Optional[dict] = None) -> tuple[bool, str]:
@@ -203,6 +280,6 @@ def _rejection_reason(current: str, to_state: str) -> str:
 
 
 # 역할 값이 core.auth와 어긋나지 않았는지 불러올 때 확인한다. (python -O에서도 빠지지 않도록 assert 대신 raise)
-_unknown_roles = {r for roles, _ in _HUMAN_TRANSITIONS.values() for r in roles} - set(ROLES)
+_unknown_roles = {r for roles, _, _ in _HUMAN_TRANSITIONS.values() for r in roles} - set(ROLES)
 if _unknown_roles:
     raise RuntimeError(f"전환표에 core.auth.ROLES에 없는 역할이 있습니다: {_unknown_roles}")

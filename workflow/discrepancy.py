@@ -66,7 +66,7 @@ def validate_reading(reading: dict) -> dict:
 
     if finding == SUSPECTED:
         if side in (None, SIDE_NONE):
-            raise ValueError("기흉이 의심되면 좌우를 선택해야 합니다. 어느 쪽인지 모르면 '양쪽'을 고르세요.")
+            raise ValueError("기흉이 의심되면 의심되는 쪽을 선택해야 합니다. '양쪽'은 양쪽 모두 의심될 때만 고르세요.")
         if size is not None:
             raise ValueError("의심 단계에서는 크기를 입력하지 않습니다.")
         return {"finding": SUSPECTED, "side": side, "size": None}

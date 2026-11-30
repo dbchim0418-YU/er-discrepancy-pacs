@@ -2,7 +2,14 @@
 import pytest
 
 from workflow import state as S
-from workflow.state import can_transition, check_transition, judged_state, rejudged_state
+from workflow.state import (
+    can_transition,
+    check_final_edit,
+    check_transition,
+    is_new_discrepancy,
+    judged_state,
+    rejudged_state,
+)
 
 ER = {"uid": "er-1", "role": "er"}
 RAD = {"uid": "rad-1", "role": "radiologist"}
@@ -115,7 +122,7 @@ def test_prelim_needs_valid_reading(payload, message):
 
 def test_final_needs_valid_reading():
     reason = check_transition(case(S.FINAL_IN_PROGRESS), S.FINAL_DONE, RAD, {"final": {"finding": "suspected"}})
-    assert "좌우를 선택해야" in reason
+    assert "의심되는 쪽을 선택해야" in reason
 
 
 @pytest.mark.parametrize("memo", [None, "", "   "])
@@ -154,13 +161,99 @@ def test_judged_state_rejects_unknown_grade():
         judged_state("critical")
 
 
-def test_rejudge_reopens_closed_case():
-    # 종료된 케이스도 최종 판독 수정으로 중대 불일치가 생기면 다시 열린다
-    assert rejudged_state(S.CLOSED, "major") == S.NEEDS_CALLBACK
-    assert rejudged_state(S.NEEDS_CALLBACK, None) == S.CLOSED
+MAJOR_FINDING = {"grade": "major", "fields": ["finding"]}
+MAJOR_FINDING_SIZE = {"grade": "major", "fields": ["finding", "size"]}
+MAJOR_SIDE = {"grade": "major", "fields": ["side"]}
+MINOR_SIZE = {"grade": "minor", "fields": ["size"]}
+
+
+@pytest.mark.parametrize("current", [S.CALLBACK_DONE, S.CLOSED])
+def test_same_discrepancy_does_not_reopen_finished_case(current):
+    # PR #14 리뷰(주연): 없음 → 있음·좌·작음(중대)으로 재연락까지 끝났는데 크기만 큼으로 고침
+    # → finding만 다른 같은 중대 불일치라서 다시 열지 않는다
+    assert rejudged_state(current, MAJOR_FINDING, MAJOR_FINDING) == current
+
+
+@pytest.mark.parametrize("current", [S.CALLBACK_DONE, S.CLOSED])
+def test_new_discrepancy_reopens_finished_case(current):
+    assert rejudged_state(current, MAJOR_SIDE, MINOR_SIZE) == S.NEEDS_CALLBACK       # 등급이 올라감
+    assert rejudged_state(current, MAJOR_FINDING_SIZE, MAJOR_FINDING) == S.NEEDS_CALLBACK  # 새 항목
+    assert rejudged_state(current, MINOR_SIZE, None) == S.NEEDS_REVIEW               # 일치였다가 불일치
+
+
+@pytest.mark.parametrize("current", [S.FINAL_DONE, S.NEEDS_REVIEW, S.NEEDS_CALLBACK])
+def test_open_case_follows_new_judgement(current):
+    # 아직 처리 중인 케이스는 이전 판정과 상관없이 새 판정을 그대로 따른다
+    assert rejudged_state(current, MAJOR_FINDING, MAJOR_FINDING) == S.NEEDS_CALLBACK
+    assert rejudged_state(current, MINOR_SIZE, MAJOR_FINDING) == S.NEEDS_REVIEW
+
+
+@pytest.mark.parametrize("current", [S.FINAL_DONE, S.NEEDS_CALLBACK, S.CALLBACK_DONE, S.CLOSED])
+def test_rejudge_to_match_closes(current):
+    assert rejudged_state(current, None, MAJOR_FINDING) == S.CLOSED
+
+
+@pytest.mark.parametrize(
+    "new, previous, expected",
+    [
+        (None, MAJOR_FINDING, False),
+        (MINOR_SIZE, None, True),
+        (MAJOR_SIDE, MINOR_SIZE, True),
+        (MAJOR_FINDING_SIZE, MAJOR_FINDING, True),
+        (MAJOR_FINDING, MAJOR_FINDING, False),
+        (MAJOR_FINDING, MAJOR_FINDING_SIZE, False),   # 항목이 줄어든 건 새 불일치가 아님
+        (MINOR_SIZE, MAJOR_FINDING, True),            # 등급은 내려갔지만 size가 새로 달라짐
+    ],
+)
+def test_is_new_discrepancy(new, previous, expected):
+    assert is_new_discrepancy(new, previous) is expected
 
 
 @pytest.mark.parametrize("current", [S.RECEIVED, S.PRELIM_DONE, S.FINAL_IN_PROGRESS])
 def test_rejudge_only_after_final(current):
     with pytest.raises(ValueError, match="수정할 수 없습니다"):
-        rejudged_state(current, "major")
+        rejudged_state(current, MAJOR_FINDING, None)
+
+
+# ----- 완료된 케이스의 최종 판독 수정 권한 (PR #14 리뷰, 채민) -----
+
+@pytest.mark.parametrize("current", list(S.REJUDGE_STATES))
+def test_assigned_radiologist_can_edit_final(current):
+    assert check_final_edit(case(current), RAD) is None
+
+
+@pytest.mark.parametrize(
+    "user, message",
+    [(OTHER_RAD, "담당 판독의가 아닙니다"), (ER, "권한이 없습니다"), (ADMIN, "권한이 없습니다"), (None, "로그인이 필요합니다")],
+)
+def test_others_cannot_edit_final(user, message):
+    assert message in check_final_edit(case(S.CLOSED), user)
+
+
+@pytest.mark.parametrize("current", [S.RECEIVED, S.PRELIM_DONE, S.FINAL_IN_PROGRESS])
+def test_final_cannot_be_edited_before_done(current):
+    assert "수정할 수 없습니다" in check_final_edit(case(current), RAD)
+
+
+# ----- 버튼 표시용: 입력 검사 건너뛰기 (PR #14 리뷰, 주연) -----
+
+@pytest.mark.parametrize(
+    "current, to_state, user",
+    [
+        (S.RECEIVED, S.PRELIM_DONE, ER),
+        (S.FINAL_IN_PROGRESS, S.FINAL_DONE, RAD),
+        (S.NEEDS_REVIEW, S.CLOSED, ER),
+        (S.NEEDS_CALLBACK, S.CALLBACK_DONE, ER),
+    ],
+)
+def test_button_is_shown_before_inputs(current, to_state, user):
+    # 소견·메모·재연락 결과를 넣기 전에도 버튼은 보이고, 누르면 입력 검사에서 막힌다
+    assert can_transition(case(current), to_state, user, check_inputs=False)
+    assert not can_transition(case(current), to_state, user)
+
+
+def test_button_still_checks_role_and_case_conditions():
+    # 입력 검사만 건너뛰고 역할·담당자·영상 수는 그대로 본다
+    assert not can_transition(case(S.RECEIVED), S.PRELIM_DONE, RAD, check_inputs=False)
+    assert not can_transition(case(S.RECEIVED, image_count=0), S.PRELIM_DONE, ER, check_inputs=False)
+    assert not can_transition(case(S.FINAL_IN_PROGRESS), S.FINAL_DONE, OTHER_RAD, check_inputs=False)

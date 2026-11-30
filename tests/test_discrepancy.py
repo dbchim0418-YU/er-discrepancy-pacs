@@ -69,7 +69,7 @@ def test_memo_and_extra_keys_are_ignored():
     [
         (r("absent", "left"), "좌우를 선택할 수 없습니다"),
         (r("absent", "none", "small"), "크기를 선택할 수 없습니다"),
-        (r("suspected", "none"), "좌우를 선택해야 합니다"),
+        (r("suspected", "none"), "의심되는 쪽을 선택해야 합니다"),
         (r("suspected", "left", "small"), "크기를 입력하지 않습니다"),
         (r("present", "none", "small"), "좌우를 선택해야 합니다"),
         (r("present", "left"), "크기를 선택해야 합니다"),
