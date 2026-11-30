@@ -224,21 +224,49 @@ def is_new_discrepancy(new_result: Optional[dict], previous_result: Optional[dic
     return bool(set(new_result["fields"]) - set(previous_result["fields"]))
 
 
-def rejudged_state(current_state: str, new_result: Optional[dict], previous_result: Optional[dict]) -> str:
+def final_changed_majorly(previous_final: Optional[dict], new_final: Optional[dict]) -> bool:
+    """수정 전·후 최종 판독끼리 비교해 중대 불일치인지. (안건 5, 2026-11-30 확정)
+
+    환자에게 알린 내용(수정 전 최종 판독)이 크게 틀렸는지를 판정표 그대로 판단한다.
+    예: 좌측 → 우측(반대쪽), 좌측 → 양쪽(한쪽 놓침)은 중대. 크기만 바뀐 것은 경미라서 해당 없음.
+    """
+    if previous_final is None or new_final is None:
+        return False
+    from workflow.discrepancy import compare_readings  # 서로 import하므로 함수 안에서 불러온다
+
+    result = compare_readings(previous_final, new_final)
+    return result is not None and result["grade"] == GRADE_MAJOR
+
+
+def rejudged_state(
+    current_state: str,
+    new_result: Optional[dict],
+    previous_result: Optional[dict],
+    previous_final: Optional[dict] = None,
+    new_final: Optional[dict] = None,
+) -> str:
     """최종 판독을 수정한 뒤 다시 판정했을 때의 다음 상태. (docs/state_rules.md 2절, PR #14 리뷰)
+
+    new_result, previous_result  수정 후·전 판정 결과 (예비 vs 최종, compare_readings()의 반환값)
+    previous_final, new_final    수정 전·후 최종 판독 소견. 저장 함수가 수정 이력에서 넘겨준다.
 
     - 다시 비교해서 일치 → 종료
     - 아직 처리 중인 케이스(최종 판독 완료·확인 필요·재연락 필요) → 새 판정 그대로
-    - 이미 처리가 끝난 케이스(재연락 완료·종료) → "새로" 생긴 불일치일 때만 다시 연다.
-      같은 불일치에서 크기만 고친 경우처럼 새 불일치가 아니면 상태를 유지한다.
+    - 이미 처리가 끝난 케이스(재연락 완료·종료) → 아래 중 하나일 때만 다시 연다.
+      ① 예비와 비교해 "새로" 생긴 불일치 (is_new_discrepancy)
+      ② 수정 전·후 최종 판독끼리 비교해 중대 불일치 (final_changed_majorly)
+         예: 예비 없음 → 최종 좌측으로 재연락했는데 우측으로 고침 → 환자에게 알린 내용이 틀렸으므로 다시 연락
+      둘 다 아니면 상태를 유지한다.
       (예: 없음 → 있음·좌·작음으로 재연락까지 끝났는데 크기만 큼으로 고침 → 같은 내용으로 또 연락하지 않음)
     """
     if current_state not in REJUDGE_STATES:
         raise ValueError(f"'{STATE_LABELS.get(current_state, current_state)}' 상태에서는 최종 판독을 수정할 수 없습니다.")
     if new_result is None:
         return CLOSED
-    if current_state in (CALLBACK_DONE, CLOSED) and not is_new_discrepancy(new_result, previous_result):
-        return current_state
+    if current_state in (CALLBACK_DONE, CLOSED):
+        reopen = is_new_discrepancy(new_result, previous_result) or final_changed_majorly(previous_final, new_final)
+        if not reopen:
+            return current_state
     return judged_state(new_result["grade"])
 
 

@@ -6,6 +6,7 @@ from workflow.state import (
     can_transition,
     check_final_edit,
     check_transition,
+    final_changed_majorly,
     is_new_discrepancy,
     judged_state,
     rejudged_state,
@@ -207,6 +208,47 @@ def test_rejudge_to_match_closes(current):
 )
 def test_is_new_discrepancy(new, previous, expected):
     assert is_new_discrepancy(new, previous) is expected
+
+
+# ----- 수정 전·후 최종 판독 비교 (안건 5, 2026-11-30 확정) -----
+
+def f(side, size="small"):
+    return {"finding": "present", "side": side, "size": size}
+
+
+@pytest.mark.parametrize("current", [S.CALLBACK_DONE, S.CLOSED])
+@pytest.mark.parametrize(
+    "old_final, new_final",
+    [(f("left"), f("right")), (f("left"), f("both"))],     # 반대쪽, 한쪽 놓침
+)
+def test_major_change_of_final_reopens_finished_case(current, old_final, new_final):
+    # 예비 없음 → 최종 좌측으로 재연락 끝 → 우측(또는 양쪽)으로 수정
+    # 예비와의 판정은 둘 다 {major, [finding]}로 같지만, 환자에게 알린 내용이 크게 틀렸으므로 다시 연다
+    assert rejudged_state(current, MAJOR_FINDING, MAJOR_FINDING, old_final, new_final) == S.NEEDS_CALLBACK
+
+
+@pytest.mark.parametrize("current", [S.CALLBACK_DONE, S.CLOSED])
+def test_minor_change_of_final_keeps_finished_case(current):
+    # 크기만 바뀐 것은 경미(안건 2)라서 다시 열지 않는다
+    assert rejudged_state(current, MAJOR_FINDING, MAJOR_FINDING, f("left"), f("left", "large")) == current
+    # 수정 전·후 최종 판독을 넘기지 않으면 예비와의 판정만으로 판단
+    assert rejudged_state(current, MAJOR_FINDING, MAJOR_FINDING) == current
+
+
+@pytest.mark.parametrize(
+    "old_final, new_final, expected",
+    [
+        (f("left"), f("right"), True),
+        (f("left"), f("both"), True),
+        (f("both"), f("left"), False),                   # 과대 판정이었던 쪽을 줄임
+        (f("left"), f("left", "large"), False),          # 크기만
+        (f("left"), {"finding": "absent"}, False),       # 과대 판정 정정
+        ({"finding": "absent"}, f("left"), True),        # 없음 → 있음
+        (None, f("left"), False),                        # 이전 최종 판독 정보 없음
+    ],
+)
+def test_final_changed_majorly(old_final, new_final, expected):
+    assert final_changed_majorly(old_final, new_final) is expected
 
 
 @pytest.mark.parametrize("current", [S.RECEIVED, S.PRELIM_DONE, S.FINAL_IN_PROGRESS])
