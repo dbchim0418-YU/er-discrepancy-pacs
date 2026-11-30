@@ -142,7 +142,7 @@ counters/cases                      채민  케이스 번호 카운터
   | `expected_state` | 화면이 보고 있던 상태. DB 상태와 다르면 `ConflictError` |
   | `by_uid` | 실행한 사람 UID. 시스템 전환이면 `None` |
   | `check` | 트랜잭션 안에서 **방금 읽은** 케이스로 규칙을 검사하는 함수. 막으면 이유 문구 → `TransitionError`. **사람이 하는 변경(`by_uid` 있음)은 필수**, 빠뜨리면 `ValueError`. 충돌 시 여러 번 불릴 수 있으니 DB 쓰기·알림 없이 판단만 할 것. 예: `check=lambda case: check_transition(case, new_state, user, payload)` |
-  | `extra_fields` | 상태와 함께 바꿀 필드. 예: 판정 결과 `{"discrepancy_grade": "major", "callback_due_at": ...}` (`state`, `case_id`, `created_by`, `created_at`, `image_count`, `assigned_radiologist_uid`는 바꿀 수 없음)
+  | `extra_fields` | 상태와 함께 바꿀 필드. 예: 판정 결과 `{"discrepancy_grade": "major", "callback_due_at": ...}` (`state`, `case_id`, `created_by`, `created_at`, `image_count`, `assigned_radiologist_uid`는 바꿀 수 없음) |
 
 - 트랜잭션 안에서 케이스를 다시 읽는다.
 - DB의 현재 상태가 `expected_state`(화면이 보고 있던 상태)와 다르면 "이미 처리됐거나 다른 사용자가 상태를 바꿨습니다. 새로고침해 주세요"로 거절한다.
