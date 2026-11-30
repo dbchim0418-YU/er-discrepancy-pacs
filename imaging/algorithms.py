@@ -88,6 +88,62 @@ def process(image: np.ndarray, params: dict) -> np.ndarray:
     return result
 
 
+# ----- 여러 단계 처리 (강조 보기) -----
+
+MAX_STEPS = 3
+
+# 화면의 프리셋. 순서가 중요하다.
+# - 흉막선 강조: 대비를 올리고(CLAHE) → 커진 잡음을 줄이고(Gaussian) → 가는 선을 다시 선명하게(Unsharp)
+#   CLAHE 실험에서 clip이 커질수록 잡음이 대비보다 빨리 커져서 Gaussian을 사이에 둔다.
+# - 경계 보기: 잡음을 먼저 줄여야(Gaussian) Sobel에서 잡음 점이 아니라 실제 경계가 보인다(PR #16 실험).
+PRESETS = {
+    "흉막선 강조": [
+        {"algorithm": "clahe", "clip_limit": 2.0, "tile_size": 8},
+        {"algorithm": "gaussian", "ksize": 5, "sigma": 0.0},
+        {"algorithm": "unsharp", "amount": 1.0, "ksize": 5, "sigma": 0.0},
+    ],
+    "경계 보기": [
+        {"algorithm": "gaussian", "ksize": 7, "sigma": 0.0},
+        {"algorithm": "sobel"},
+    ],
+}
+
+
+def run_steps(image: np.ndarray, steps: list[dict]) -> tuple[np.ndarray, list[dict]]:
+    """처리 단계를 순서대로 적용한다. 앞 단계의 결과가 다음 단계의 입력이 된다.
+
+    예: run_steps(img, PRESETS["흉막선 강조"])
+    돌려주는 값: (최종 결과, 실제 적용된 단계 목록)
+      실제 적용된 단계 = normalize_params()로 기본값까지 채운 값 + "version"
+      → 처리 이력에 이 목록을 그대로 저장하면 나중에 같은 결과를 재현할 수 있다.
+    """
+    if not isinstance(steps, list) or not steps:
+        raise ValueError("처리 단계를 1개 이상 골라야 합니다.")
+    if len(steps) > MAX_STEPS:
+        raise ValueError(f"처리 단계는 {MAX_STEPS}개까지 고를 수 있습니다: {len(steps)}개")
+
+    # 모든 단계를 먼저 검사한다(중간 단계에서 실패해 일부만 처리되는 일이 없게).
+    applied = []
+    for n, step in enumerate(steps, 1):
+        try:
+            p = normalize_params(step)
+        except ValueError as exc:
+            raise ValueError(f"{n}단계: {exc}") from None
+        applied.append({**p, "version": VERSIONS[p["algorithm"]]})
+
+    result = image
+    for p in applied:
+        params = {k: v for k, v in p.items() if k != "version"}
+        result = process(result, params)
+    return result, applied
+
+
+def describe_steps(applied: list[dict]) -> str:
+    """화면 제목용 한 줄 요약. 예: "CLAHE → Gaussian → Unsharp" """
+    names = {"clahe": "CLAHE", "gaussian": "Gaussian", "unsharp": "Unsharp", "sobel": "Sobel"}
+    return " → ".join(names.get(p["algorithm"], p["algorithm"]) for p in applied)
+
+
 # ----- 알고리즘 -----
 
 def _clahe(image: np.ndarray, clip_limit: float, tile_size: int) -> np.ndarray:

@@ -4,11 +4,15 @@ import pytest
 import imaging.algorithms as alg
 from imaging.algorithms import (
     ALGORITHMS,
+    MAX_STEPS,
     PARAM_SPECS,
+    PRESETS,
     VERSIONS,
     default_params,
+    describe_steps,
     normalize_params,
     process,
+    run_steps,
 )
 
 
@@ -188,3 +192,57 @@ def test_broken_result_is_caught(monkeypatch):
     monkeypatch.setitem(alg._FUNCS, "gaussian", lambda image, **p: image.astype(np.float32))
     with pytest.raises(RuntimeError, match="약속"):
         process(_low_contrast_image(), {"algorithm": "gaussian"})
+
+
+# ----- 여러 단계 처리 (2_Imaging 화면) -----
+
+def test_run_steps_equals_applying_one_by_one():
+    img = _low_contrast_image()
+    steps = PRESETS["흉막선 강조"]
+    result, _ = run_steps(img, steps)
+    expected = img
+    for step in steps:
+        expected = process(expected, step)
+    assert np.array_equal(result, expected)
+
+
+def test_run_steps_order_matters():
+    img = _low_contrast_image()
+    a, _ = run_steps(img, [{"algorithm": "gaussian", "ksize": 7}, {"algorithm": "sobel"}])
+    b, _ = run_steps(img, [{"algorithm": "sobel"}, {"algorithm": "gaussian", "ksize": 7}])
+    assert not np.array_equal(a, b)
+
+
+def test_run_steps_returns_applied_settings_with_version():
+    _, applied = run_steps(_low_contrast_image(), [{"algorithm": "clahe"}, {"algorithm": "sobel"}])
+    assert applied[0] == {"algorithm": "clahe", "clip_limit": 2.0, "tile_size": 8, "version": VERSIONS["clahe"]}
+    assert applied[1]["algorithm"] == "sobel" and applied[1]["version"] == VERSIONS["sobel"]
+    assert describe_steps(applied) == "CLAHE → Sobel"
+
+
+def test_run_steps_keeps_original_and_contract():
+    img = _low_contrast_image()
+    before = img.copy()
+    result, _ = run_steps(img, PRESETS["경계 보기"])
+    assert np.array_equal(img, before)
+    assert result.dtype == np.uint8 and result.shape == img.shape
+
+
+@pytest.mark.parametrize("name", list(PRESETS))
+def test_presets_are_valid(name):
+    assert 1 <= len(PRESETS[name]) <= MAX_STEPS
+    for step in PRESETS[name]:
+        normalize_params(step)   # 잘못된 값이면 ValueError
+
+
+@pytest.mark.parametrize(
+    "steps, message",
+    [
+        ([], "1개 이상"),
+        ([{"algorithm": "clahe"}] * (MAX_STEPS + 1), "까지"),
+        ([{"algorithm": "clahe"}, {"algorithm": "gaussian", "ksize": 4}], "2단계"),
+    ],
+)
+def test_bad_steps_are_rejected(steps, message):
+    with pytest.raises(ValueError, match=message):
+        run_steps(_low_contrast_image(), steps)
