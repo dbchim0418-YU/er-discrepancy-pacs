@@ -68,7 +68,7 @@ counters/cases                      채민  케이스 번호 카운터
 | --- | --- | --- |
 | `from_state` | string \| null | 이전 상태 (처음 등록이면 null) |
 | `to_state` | string | 다음 상태 |
-| `by_uid` | string \| null | 실행한 사람. 시스템 전환이면 null 또는 `system` (PR #7 코멘트에서 결정) |
+| `by_uid` | string \| null | 실행한 사람 UID. 시스템 전환(불일치 판정 결과)이면 **null**, 화면에는 "시스템"으로 표시 (PR #21 리뷰에서 확정) |
 | `at` | timestamp | |
 | `reason` | string | 예: "중대 불일치 판정" |
 
@@ -130,7 +130,21 @@ counters/cases                      채민  케이스 번호 카운터
 
 ### ④ 상태 변경: 화면이 보던 상태와 비교 (PR #14 리뷰)
 
-- DB 함수 `update_case_state(case_id, expected_state, new_state, user, reason)`는 트랜잭션 안에서 케이스를 다시 읽는다.
+- 상태는 DB 함수 하나로만 바꾼다 (`core/cases.py`, PR #22):
+
+  ```python
+  update_case_state(db, case_id, expected_state, new_state, by_uid, reason,
+                    check=None, extra_fields=None)
+  ```
+
+  | 인자 | 뜻 |
+  | --- | --- |
+  | `expected_state` | 화면이 보고 있던 상태. DB 상태와 다르면 `ConflictError` |
+  | `by_uid` | 실행한 사람 UID. 시스템 전환이면 `None` |
+  | `check` | 트랜잭션 안에서 **방금 읽은** 케이스로 규칙을 검사하는 함수. 막으면 이유 문구 → `TransitionError`. 예: `check=lambda case: check_transition(case, new_state, user, payload)` |
+  | `extra_fields` | 상태와 함께 바꿀 필드. 예: 판정 결과 `{"discrepancy_grade": "major", "callback_due_at": ...}` (`state`, `case_id`, `created_by`, `created_at`은 바꿀 수 없음) |
+
+- 트랜잭션 안에서 케이스를 다시 읽는다.
 - DB의 현재 상태가 `expected_state`(화면이 보고 있던 상태)와 다르면 "이미 처리됐거나 다른 사용자가 상태를 바꿨습니다. 새로고침해 주세요"로 거절한다.
 - 버튼 두 번 클릭, 두 사람이 동시에 처리하는 경우, 시스템이 바로 다음 상태로 넘긴 경우를 모두 같은 방식으로 막는다.
 - 상태 변경과 `history` 기록은 같은 트랜잭션에서 저장한다.
@@ -140,5 +154,5 @@ counters/cases                      채민  케이스 번호 카운터
 ## 5. 팀 확인이 필요한 것
 
 1. `assigned_radiologist_uid`, `callback_due_at`, `history` 하위 컬렉션: PR #7 제안과 함께 회의에서 확정
-2. 시스템 전환의 `by_uid` 값(null vs `system`): PR #7 코멘트 ①과 함께 결정
+2. ~~시스템 전환의 `by_uid` 값~~ → **null로 확정** (PR #21 리뷰)
 3. `processing`·`readings`·`discrepancies` 세부 필드: 주연·예찬이 2주차 구현 전에 이 문서에 추가
