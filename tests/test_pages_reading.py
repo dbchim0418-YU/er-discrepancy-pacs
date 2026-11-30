@@ -1,0 +1,139 @@
+"""판독·관리자 화면 시나리오 테스트 (Streamlit AppTest, 브라우저 없이 화면을 실행해 버튼을 누른다).
+
+가짜 로그인(세션에 사용자 넣기) + 가짜 Firestore라서 비밀번호·실제 DB가 필요 없다.
+안내문 9쪽 "화면과 권한에 대한 시나리오 검증"용.
+"""
+import datetime as dt
+import io
+
+import numpy as np
+import pytest
+from PIL import Image
+from streamlit.testing.v1 import AppTest
+
+import core.db
+from core import cases as C
+from tests.fake_firestore import FakeFirestore
+from workflow import state as S
+
+READING = "../pages/3_Reading.py"
+ADMIN_PAGE = "../pages/4_Admin.py"
+
+ER = {"uid": "er1", "role": "er", "name": "응급의1", "email": "er@test"}
+RAD = {"uid": "rad1", "role": "radiologist", "name": "판독의1", "email": "rad@test"}
+ADMIN = {"uid": "adm1", "role": "admin", "name": "관리자", "email": "adm@test"}
+
+
+@pytest.fixture
+def db(monkeypatch, tmp_path):
+    d = FakeFirestore()
+    for u in (ER, RAD, ADMIN):
+        d.put(f"users/{u['uid']}", {"name": u["name"], "role": u["role"]})
+    buf = io.BytesIO()
+    Image.fromarray(np.full((16, 20), 90, dtype=np.uint8)).save(buf, format="PNG")
+    case = C.create_case(d, ER, "MOCK-9001", C.now_utc() - dt.timedelta(hours=1), "흉통")
+    C.add_image(d, ER, case["case_id"], buf.getvalue(), "chest.png", storage_root=tmp_path)
+    monkeypatch.setattr(core.db, "get_db", lambda: d)
+    d.storage_root = str(tmp_path)
+    return d
+
+
+def open_page(db, page: str, user: dict) -> AppTest:
+    at = AppTest.from_file(page, default_timeout=30)
+    at.secrets["app"] = {"auth_mode": "fake", "storage_root": db.storage_root}
+    at.session_state["auth_user"] = user
+    return at.run()
+
+
+def state_of(db) -> str:
+    return C.get_case(db, "C-0001")["state"]
+
+
+def no_errors(at: AppTest) -> None:
+    assert not at.exception, at.exception
+    assert not at.error, [e.value for e in at.error]
+
+
+def test_full_flow_on_screens(db):
+    # 1. 응급의: 처리할 업무에 접수 케이스가 보이고, 예비 소견 "없음"으로 완료
+    at = open_page(db, READING, ER)
+    no_errors(at)
+    assert "C-0001" in at.selectbox(key="read_case").value
+    at.radio(key="read_prelim_finding").set_value("absent")
+    at.button(key="read_prelim_submit").click().run()
+    no_errors(at)
+    assert state_of(db) == S.PRELIM_DONE
+    assert any("예비 판독을 완료" in s.value for s in at.success)
+
+    # 2. 관리자: 판독의 배정
+    at = open_page(db, ADMIN_PAGE, ADMIN)
+    no_errors(at)
+    at.selectbox(key="admin_assign_case").set_value("C-0001")
+    at.selectbox(key="admin_assign_rad").set_value("rad1")
+    at.button(key="admin_assign_submit").click().run()
+    no_errors(at)
+    assert C.get_case(db, "C-0001")["assigned_radiologist_uid"] == "rad1"
+
+    # 3. 판독의: 판독 시작 → 있음·좌·작음으로 최종 판독 → 중대 불일치(놓친 기흉)
+    at = open_page(db, READING, RAD)
+    at.button(key="read_final_start").click().run()
+    no_errors(at)
+    assert state_of(db) == S.FINAL_IN_PROGRESS
+    at.radio(key="read_final_finding").set_value("present").run()
+    at.radio(key="read_final_side").set_value("left")
+    at.radio(key="read_final_size").set_value("small")
+    at.button(key="read_final_submit").click().run()
+    no_errors(at)
+    assert state_of(db) == S.NEEDS_CALLBACK
+    assert any("판정: 중대 불일치 → 재연락 필요" in s.value for s in at.success)
+
+    # 4. 응급의: 재연락 필요가 처리할 업무에 보이고, 부재 → 연락 완료
+    at = open_page(db, READING, ER)
+    assert at.selectbox(key="read_case").value == "C-0001"
+    assert any("중대 불일치" in o for o in at.selectbox(key="read_case").options)
+    at.radio(key="disc_callback_result").set_value("no_answer")
+    at.button(key="disc_callback_submit").click().run()
+    no_errors(at)
+    assert state_of(db) == S.NEEDS_CALLBACK
+    at.radio(key="disc_callback_result").set_value("reached")
+    at.button(key="disc_callback_submit").click().run()
+    no_errors(at)
+    assert state_of(db) == S.CALLBACK_DONE
+
+    # 5. 관리자: 종료 확인
+    at = open_page(db, ADMIN_PAGE, ADMIN)
+    at.selectbox(key="admin_close_case").set_value("C-0001")
+    at.button(key="admin_close_submit").click().run()
+    no_errors(at)
+    assert state_of(db) == S.CLOSED
+
+
+def test_screens_follow_roles(db):
+    # 판독의는 접수 케이스에서 예비 소견 입력칸이 없다
+    at = open_page(db, READING, RAD)
+    at.radio(key="read_view").set_value("전체 케이스").run()
+    no_errors(at)
+    assert not [r for r in at.radio if r.key == "read_prelim_finding"]
+
+    # 응급의는 관리자 화면에 들어갈 수 없다
+    at = open_page(db, ADMIN_PAGE, ER)
+    assert any("권한이 없습니다" in e.value for e in at.error)
+
+
+def test_unassigned_radiologist_sees_reason_not_button(db):
+    at = open_page(db, READING, ER)
+    at.button(key="read_prelim_submit").click().run()          # 기본값 "없음"으로 예비 판독 완료
+    at = open_page(db, READING, RAD)
+    at.radio(key="read_view").set_value("전체 케이스").run()
+    assert not [b for b in at.button if b.key == "read_final_start"]
+    assert any("배정되지 않았습니다" in c.value for c in at.caption)
+
+
+def test_bad_input_shows_reason(db):
+    # 영상이 없는 케이스에서 예비 판독 완료 → 이유 안내 (안내문 9쪽: 처리 실패에 이유가 안내됨)
+    C.create_case(db, ER, "MOCK-9002", C.now_utc() - dt.timedelta(hours=1))
+    at = open_page(db, READING, ER)
+    at.selectbox(key="read_case").set_value("C-0002").run()
+    at.button(key="read_prelim_submit").click().run()
+    assert any("영상을 1장 이상" in e.value for e in at.error)
+    assert C.get_case(db, "C-0002")["state"] == S.RECEIVED
