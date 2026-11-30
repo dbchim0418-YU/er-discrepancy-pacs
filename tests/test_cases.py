@@ -16,6 +16,11 @@ ADMIN = {"uid": "adm1", "role": "admin", "name": "관리자"}
 VISIT = dt.datetime(2026, 11, 23, 18, 10, tzinfo=UTC)
 
 
+
+def OK(case):
+    """규칙 검사를 통과시키는 check (상태 변경 자체를 시험할 때)."""
+    return None
+
 def png_bytes(h=8, w=10):
     buf = io.BytesIO()
     Image.fromarray(np.zeros((h, w), dtype=np.uint8)).save(buf, format="PNG")
@@ -172,24 +177,40 @@ def test_db_failure_removes_saved_file(db, tmp_path):
 
 def test_no_image_upload_after_prelim(db, tmp_path):
     C.create_case(db, ER, "MOCK-0001", VISIT)
-    C.update_case_state(db, "C-0001", "RECEIVED", "PRELIM_DONE", "er1", "예비 판독 완료")
-    with pytest.raises(StorageError) as exc:
+    C.update_case_state(db, "C-0001", "RECEIVED", "PRELIM_DONE", "er1", "예비 판독 완료", check=OK)
+    with pytest.raises(C.TransitionError, match="예비 판독 전까지만"):
         C.add_image(db, ER, "C-0001", png_bytes(), "late.png", storage_root=tmp_path)
-    assert isinstance(exc.value.__cause__, C.TransitionError)
     assert not any(tmp_path.rglob("*.png"))
 
 
 def test_image_to_missing_case_is_rejected(db, tmp_path):
-    with pytest.raises(StorageError) as exc:
+    with pytest.raises(C.NotFoundError):
         C.add_image(db, ER, "C-0404", png_bytes(), "x.png", storage_root=tmp_path)
-    assert isinstance(exc.value.__cause__, C.NotFoundError)
+    assert not any(tmp_path.rglob("*.png"))
+
+
+def test_state_changed_after_precheck_still_blocked_in_transaction(db, tmp_path, monkeypatch):
+    """미리 확인한 뒤 저장하는 사이에 예비 판독이 끝나도 트랜잭션 안에서 다시 막고 파일을 지운다."""
+    C.create_case(db, ER, "MOCK-0001", VISIT)
+    real_get_case = C.get_case
+
+    def get_case_then_finish_prelim(db_, case_id):
+        case = real_get_case(db_, case_id)
+        db.put("cases/C-0001", {**case, "state": "PRELIM_DONE"})
+        return case
+
+    monkeypatch.setattr(C, "get_case", get_case_then_finish_prelim)
+    with pytest.raises(StorageError) as exc:
+        C.add_image(db, ER, "C-0001", png_bytes(), "race.png", storage_root=tmp_path)
+    assert isinstance(exc.value.__cause__, C.TransitionError)
+    assert not any(tmp_path.rglob("*.png"))
 
 
 # ----- 상태 변경 -----
 
 def test_update_state_writes_history(db):
     C.create_case(db, ER, "MOCK-0001", VISIT)
-    case = C.update_case_state(db, "C-0001", "RECEIVED", "PRELIM_DONE", "er1", "예비 판독 완료")
+    case = C.update_case_state(db, "C-0001", "RECEIVED", "PRELIM_DONE", "er1", "예비 판독 완료", check=OK)
     assert case["state"] == "PRELIM_DONE"
     assert C.get_case(db, "C-0001")["state"] == "PRELIM_DONE"
     assert [h["to_state"] for h in C.get_history(db, "C-0001")] == ["RECEIVED", "PRELIM_DONE"]
@@ -198,9 +219,9 @@ def test_update_state_writes_history(db):
 def test_double_click_is_rejected_without_duplicate_history(db):
     """PR #14 리뷰: 두 번째 요청은 화면이 보던 상태와 DB 상태가 달라 거절된다."""
     C.create_case(db, ER, "MOCK-0001", VISIT)
-    C.update_case_state(db, "C-0001", "RECEIVED", "PRELIM_DONE", "er1", "예비 판독 완료")
+    C.update_case_state(db, "C-0001", "RECEIVED", "PRELIM_DONE", "er1", "예비 판독 완료", check=OK)
     with pytest.raises(C.ConflictError, match="새로고침"):
-        C.update_case_state(db, "C-0001", "RECEIVED", "PRELIM_DONE", "er1", "예비 판독 완료")
+        C.update_case_state(db, "C-0001", "RECEIVED", "PRELIM_DONE", "er1", "예비 판독 완료", check=OK)
     assert len(C.get_history(db, "C-0001")) == 2
 
 
@@ -208,7 +229,7 @@ def test_system_moved_state_is_reported_as_conflict(db):
     """최종 판독 저장 직후 시스템이 다음 상태로 넘긴 경우도 같은 방식으로 막는다."""
     db.put("cases/C-0001", {"case_id": "C-0001", "state": "NEEDS_CALLBACK"})
     with pytest.raises(C.ConflictError, match="재연락"):
-        C.update_case_state(db, "C-0001", "FINAL_IN_PROGRESS", "FINAL_DONE", "rad1", "최종 판독")
+        C.update_case_state(db, "C-0001", "FINAL_IN_PROGRESS", "FINAL_DONE", "rad1", "최종 판독", check=OK)
 
 
 def test_check_runs_on_fresh_case_and_blocks(db):
@@ -236,15 +257,24 @@ def test_system_transition_with_extra_fields(db):
     assert C.get_history(db, "C-0001")[-1]["by_uid"] is None
 
 
-@pytest.mark.parametrize("field", ["state", "case_id", "created_by", "created_at"])
+@pytest.mark.parametrize("field", ["state", "case_id", "created_by", "created_at",
+                                   "image_count", "assigned_radiologist_uid"])
 def test_extra_fields_cannot_overwrite_protected_fields(db, field):
     with pytest.raises(ValueError, match="바꿀 수 없는"):
-        C.update_case_state(db, "C-0001", "RECEIVED", "PRELIM_DONE", "er1", "x", extra_fields={field: "x"})
+        C.update_case_state(db, "C-0001", "RECEIVED", "PRELIM_DONE", "er1", "x", check=OK, extra_fields={field: "x"})
+
+
+def test_human_change_without_check_is_rejected(db):
+    """PR #22 리뷰: 사람이 하는 변경에서 check를 빠뜨리면 규칙 검사 없이 넘어가므로 막는다."""
+    C.create_case(db, ER, "MOCK-0001", VISIT)
+    with pytest.raises(ValueError, match="check="):
+        C.update_case_state(db, "C-0001", "RECEIVED", "PRELIM_DONE", "er1", "예비 판독 완료")
+    assert C.get_case(db, "C-0001")["state"] == "RECEIVED"
 
 
 def test_unknown_state_is_rejected(db):
     with pytest.raises(ValueError, match="알 수 없는 상태"):
-        C.update_case_state(db, "C-0001", "RECEIVED", "DONE", "er1", "x")
+        C.update_case_state(db, "C-0001", "RECEIVED", "DONE", "er1", "x", check=OK)
 
 
 # ----- 판독의 배정 -----
