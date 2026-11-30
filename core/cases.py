@@ -273,15 +273,28 @@ def list_images(db, case_id: str) -> list[dict]:
     return sorted(rows, key=lambda r: r["uploaded_at"])
 
 
+def _check_image_upload(case: Optional[dict], case_id: str) -> None:
+    """영상을 추가할 수 있는 케이스인지 확인한다. 안 되면 NotFoundError / TransitionError."""
+    if case is None:
+        raise NotFoundError(f"케이스를 찾을 수 없습니다: {case_id}")
+    state = case.get("state")
+    if state not in IMAGE_UPLOAD_STATES:
+        raise TransitionError(
+            f"'{STATE_LABELS.get(state, state)}' 상태에서는 영상을 추가할 수 없습니다. 예비 판독 전까지만 가능합니다."
+        )
+
+
 def add_image(db, user: dict, case_id: str, data: bytes, filename: str,
               storage_root: Optional[str] = None) -> dict:
     """영상 업로드(응급의). 읽을 수 있는 영상인지 먼저 확인하고 저장한다. images 문서를 돌려준다.
 
-    순서: 영상 검사 → 파일 저장 → (트랜잭션) 케이스 확인 + images 기록 + image_count +1
-    트랜잭션이 실패하면 save_with_record()가 파일을 지운다.
+    순서: 영상 검사 → 케이스 확인 → 파일 저장 → (트랜잭션) 케이스 재확인 + images 기록 + image_count +1
+    케이스가 없거나 예비 판독이 끝났으면 파일을 저장하기 전에 NotFoundError / TransitionError를 낸다.
+    트랜잭션이 실패하면 save_with_record()가 파일을 지우고 StorageError를 낸다(원인은 __cause__).
     """
     require_role("er", user=user)
     _, meta = load_image(data, filename)   # 읽을 수 없는 파일은 여기서 ImageFormatError
+    _check_image_upload(get_case(db, case_id), case_id)   # 파일 저장 전에 먼저 막는다 (PR #22 리뷰)
 
     image_ref = db.collection(IMAGES).document()
     image_id = image_ref.id
@@ -293,13 +306,8 @@ def add_image(db, user: dict, case_id: str, data: bytes, filename: str,
 
         def work(tx):
             snap = case_ref.get(transaction=tx)
-            if not snap.exists:
-                raise NotFoundError(f"케이스를 찾을 수 없습니다: {case_id}")
-            state = snap.to_dict().get("state")
-            if state not in IMAGE_UPLOAD_STATES:
-                raise TransitionError(
-                    f"'{STATE_LABELS.get(state, state)}' 상태에서는 영상을 추가할 수 없습니다. 예비 판독 전까지만 가능합니다."
-                )
+            # 저장 직전에 한 번 더 확인 (그 사이 예비 판독이 끝났을 수 있음)
+            _check_image_upload(snap.to_dict() if snap.exists else None, case_id)
             now = now_utc()
             doc = {
                 "image_id": image_id,
@@ -321,6 +329,12 @@ def add_image(db, user: dict, case_id: str, data: bytes, filename: str,
     return save_with_record(data, path, write_record, root=storage_root)
 
 
+# extra_fields로 바꾸면 안 되는 필드. 각각 전용 함수(add_image, assign_radiologist)나 생성 시에만 바뀐다.
+PROTECTED_FIELDS = frozenset({
+    "state", "case_id", "created_by", "created_at", "image_count", "assigned_radiologist_uid",
+})
+
+
 def update_case_state(
     db,
     case_id: str,
@@ -338,11 +352,16 @@ def update_case_state(
     check           트랜잭션 안에서 "방금 읽은" 케이스로 규칙을 검사하는 함수.
                     통과하면 None, 막으면 이유 문구 → TransitionError.
                     예: check=lambda case: check_transition(case, new_state, user, payload)
+                    사람이 하는 변경(by_uid가 있음)은 반드시 넘겨야 한다. 빠뜨리면 ValueError.
+                    주의: 충돌이 나면 Firestore가 트랜잭션을 다시 실행하므로 check가 여러 번
+                    불릴 수 있다. DB 쓰기·알림 같은 부작용 없이 읽고 판단만 해야 한다.
     extra_fields    상태와 함께 바꿀 필드. 예: {"discrepancy_grade": "major", "callback_due_at": ...}
     """
     if new_state not in STATE_LABELS:
         raise ValueError(f"알 수 없는 상태입니다: {new_state!r}")
-    blocked = {"state", "case_id", "created_by", "created_at"} & set(extra_fields or {})
+    if by_uid is not None and check is None:
+        raise ValueError("사람이 하는 상태 변경은 check=로 규칙 검사 함수를 넘겨야 합니다.")
+    blocked = PROTECTED_FIELDS & set(extra_fields or {})
     if blocked:
         raise ValueError(f"extra_fields로 바꿀 수 없는 필드입니다: {', '.join(sorted(blocked))}")
 

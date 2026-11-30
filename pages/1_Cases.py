@@ -82,6 +82,14 @@ def show_case_detail(case_id: str) -> None:
             st.write(f"{fmt_time(h['at'])} · {frm} → {STATE_LABELS.get(h['to_state'], h['to_state'])} · {by} · {h['reason']}")
 
 
+def upload_error_message(exc: Exception) -> str:
+    """StorageError가 감싼 원인이 상태·케이스 문제면 그 문구를 보여준다 (PR #22 리뷰)."""
+    cause = exc.__cause__
+    if isinstance(exc, StorageError) and isinstance(cause, (C.TransitionError, C.NotFoundError)):
+        return str(cause)
+    return str(exc)
+
+
 def upload_images(case_id: str) -> None:
     files = st.file_uploader("영상 추가 (예비 판독 전까지)", type=EXTS, accept_multiple_files=True,
                              key=f"case_upload_{case_id}")
@@ -91,8 +99,9 @@ def upload_images(case_id: str) -> None:
             try:
                 C.add_image(db, user, case_id, f.getvalue(), f.name)
                 ok += 1
-            except (ImageFormatError, StorageError, PermissionError) as exc:
-                st.error(f"{f.name}: {exc}")
+            except (ImageFormatError, StorageError, PermissionError,
+                    C.TransitionError, C.NotFoundError) as exc:
+                st.error(f"{f.name}: {upload_error_message(exc)}")
         if ok:
             st.success(f"{ok}장 업로드했습니다.")
             st.rerun()
@@ -175,9 +184,9 @@ with tab_new:
                         try:
                             C.add_image(db, user, case["case_id"], f.getvalue(), f.name)
                             st.write(f"✅ {f.name}")
-                        except (ImageFormatError, StorageError) as exc:
-                            st.error(f"{f.name}: {exc}")
-                    st.cache_data.clear()
+                        except (ImageFormatError, StorageError,
+                                C.TransitionError, C.NotFoundError) as exc:
+                            st.error(f"{f.name}: {upload_error_message(exc)}")
 
 with tab_view:
     st.caption("업로드한 파일을 저장하지 않고 열어보기만 합니다. (load_image·뷰어 시험용)")
