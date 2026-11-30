@@ -1,12 +1,12 @@
-# Python 3.11 이상 (팀원 모두 같은 버전 사용)
-# 첫 실행 후 `pip freeze`로 정확한 버전을 확인해 이 파일을 고정 버전으로 바꾼다.
-streamlit>=1.40
-firebase-admin>=6.5
-pydicom>=3.0
-opencv-python-headless>=4.9
-numpy>=1.26
-pillow>=10.0
-plotly>=5.20
-pandas>=2.1
-requests>=2.31
-pytest>=8.0
+# Python 3.12 (팀원 모두, JCloud Ubuntu 24.04도 3.12)
+# 버전 고정: 바꾸려면 PR로 올리고, 머지 후 팀원 모두 pip install -r requirements.txt 다시 실행 후 pytest 확인
+streamlit==1.67.0
+firebase-admin==7.8.0
+pydicom==3.0.2
+opencv-python-headless==5.1.0.95
+numpy==2.5.5
+pillow==13.0.0
+plotly==7.1.0
+pandas==3.1.1
+requests==2.34.2
+pytest==9.2.0

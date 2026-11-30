@@ -3,6 +3,9 @@
 show_image()는 uint8 배열을 받아 화면에 보여준다.
 - 확대·축소: 마우스 휠 / 이동: 드래그 / 초기화: 더블클릭 또는 '화면 초기화' 버튼
 - compare를 주면 원본과 결과를 나란히 보여준다(주연이 처리 결과 비교에 사용).
+- roi를 주면 그 영역을 빨간 사각형으로 표시한다(Issue #5).
+  형식은 imaging/roi.py와 같은 {"x", "y", "w", "h"}(픽셀, 왼쪽 위 기준)이고,
+  검사도 같은 validate_roi()를 써서 통계 영역과 화면 표시 영역이 항상 같게 한다.
 """
 from __future__ import annotations
 
@@ -12,6 +15,8 @@ import numpy as np
 import plotly.express as px
 import streamlit as st
 
+from imaging.roi import validate_roi
+
 _PLOT_CONFIG = {
     "scrollZoom": True,
     "displaylogo": False,
@@ -19,7 +24,27 @@ _PLOT_CONFIG = {
 }
 
 
-def _figure(image: np.ndarray, title: str):
+ROI_COLOR = "#FF4B4B"
+
+
+def roi_rect_shape(roi: dict) -> dict:
+    """검사를 통과한 ROI를 Plotly 사각형으로 바꾼다.
+
+    px.imshow에서 픽셀 i의 중심 좌표가 i라서, 픽셀 경계에 맞추려고 0.5씩 뺀다.
+    예: x=10, w=5 → 10~14번 열을 감싸는 9.5~14.5
+    """
+    return dict(
+        type="rect",
+        x0=roi["x"] - 0.5,
+        y0=roi["y"] - 0.5,
+        x1=roi["x"] + roi["w"] - 0.5,
+        y1=roi["y"] + roi["h"] - 0.5,
+        line=dict(color=ROI_COLOR, width=2),
+        fillcolor="rgba(0,0,0,0)",
+    )
+
+
+def _figure(image: np.ndarray, title: str, roi: Optional[dict] = None):
     fig = px.imshow(image, color_continuous_scale="gray", zmin=0, zmax=255)
     fig.update_layout(
         title=title,
@@ -29,6 +54,8 @@ def _figure(image: np.ndarray, title: str):
     )
     fig.update_xaxes(showticklabels=False)
     fig.update_yaxes(showticklabels=False)
+    if roi is not None:
+        fig.add_shape(**roi_rect_shape(roi))
     return fig
 
 
@@ -57,9 +84,16 @@ def show_image(
     key: str,
     compare: Optional[np.ndarray] = None,
     titles: tuple[str, str] = ("원본", "처리 결과"),
+    roi: Optional[dict] = None,
 ) -> None:
-    """영상 표시. key는 화면마다 겹치지 않게 접두어를 붙인다(예: img_case_view)."""
+    """영상 표시. key는 화면마다 겹치지 않게 접두어를 붙인다(예: img_case_view).
+
+    roi를 주면 원본과 처리 결과 양쪽에 같은 위치로 사각형을 그린다.
+    영상 밖으로 나가는 ROI는 validate_roi()가 ValueError로 거절한다.
+    """
     validate_images(image, compare)
+    if roi is not None:
+        roi = validate_roi(roi, image.shape)
 
     reset_key = f"img_reset_{key}"
     if st.button("화면 초기화", key=f"{key}_reset_btn"):
@@ -67,11 +101,11 @@ def show_image(
     version = st.session_state.get(reset_key, 0)
 
     if compare is None:
-        st.plotly_chart(_figure(image, ""), config=_PLOT_CONFIG, key=f"{key}_{version}")
+        st.plotly_chart(_figure(image, "", roi), config=_PLOT_CONFIG, key=f"{key}_{version}")
         return
 
     left, right = st.columns(2)
     with left:
-        st.plotly_chart(_figure(image, titles[0]), config=_PLOT_CONFIG, key=f"{key}_a_{version}")
+        st.plotly_chart(_figure(image, titles[0], roi), config=_PLOT_CONFIG, key=f"{key}_a_{version}")
     with right:
-        st.plotly_chart(_figure(compare, titles[1]), config=_PLOT_CONFIG, key=f"{key}_b_{version}")
+        st.plotly_chart(_figure(compare, titles[1], roi), config=_PLOT_CONFIG, key=f"{key}_b_{version}")

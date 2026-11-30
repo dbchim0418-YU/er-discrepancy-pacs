@@ -24,3 +24,26 @@ def test_different_size_result_is_rejected():
 def test_color_original_is_rejected():
     with pytest.raises(ValueError, match="원본 영상"):
         validate_images(np.zeros((4, 5, 3), dtype=np.uint8))
+
+
+# --- Issue #5: ROI 사각형 표시 ---
+from core.viewer import _figure, roi_rect_shape
+
+
+def test_roi_rect_wraps_pixel_edges():
+    # x=10, w=5면 10~14번 열을 감싸야 하므로 9.5~14.5
+    shape = roi_rect_shape({"x": 10, "y": 20, "w": 5, "h": 3})
+    assert (shape["x0"], shape["x1"]) == (9.5, 14.5)
+    assert (shape["y0"], shape["y1"]) == (19.5, 22.5)
+
+
+def test_figure_draws_one_rect_when_roi_given():
+    img = np.zeros((50, 60), dtype=np.uint8)
+    fig = _figure(img, "", {"x": 1, "y": 2, "w": 3, "h": 4})
+    assert len(fig.layout.shapes) == 1
+    assert fig.layout.shapes[0].type == "rect"
+
+
+def test_figure_has_no_rect_without_roi():
+    img = np.zeros((50, 60), dtype=np.uint8)
+    assert len(_figure(img, "").layout.shapes) == 0
