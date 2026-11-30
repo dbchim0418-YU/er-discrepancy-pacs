@@ -15,7 +15,8 @@ import numpy as np
 ALGORITHMS = ["clahe", "gaussian", "unsharp", "sobel"]
 
 # 처리 이력(processing.version)에 함께 저장한다. 처리 방식이 바뀌면 숫자를 올린다.
-VERSIONS = {"clahe": "1", "gaussian": "1", "unsharp": "1", "sobel": "1"}
+# sobel 2: 표시 기준을 최댓값 → 상위 clip_percent % 값으로 바꿈 (Issue #25)
+VERSIONS = {"clahe": "1", "gaussian": "1", "unsharp": "1", "sobel": "2"}
 
 # 파라미터 규칙: 이름 → (타입, 최솟값, 최댓값, 기본값)
 # 화면의 슬라이더 범위와 입력 검사에 같은 표를 쓴다.
@@ -35,6 +36,7 @@ PARAM_SPECS = {
     },
     "sobel": {
         "ksize": (int, 3, 7, 3),                # 미분 커널 크기(3, 5, 7). 클수록 굵은 경계를 잡고 잡음에 덜 민감하다
+        "clip_percent": (float, 90.0, 100.0, 99.0),  # 경계 세기 상위 몇 %를 255로 맞출지. 100이면 최댓값 기준(예전 방식)
     },
 }
 
@@ -116,19 +118,26 @@ def _unsharp(image: np.ndarray, amount: float, ksize: int, sigma: float) -> np.n
     return cv2.addWeighted(image, 1.0 + amount, blurred, -amount, 0)
 
 
-def _sobel(image: np.ndarray, ksize: int) -> np.ndarray:
+def _sobel(image: np.ndarray, ksize: int, clip_percent: float) -> np.ndarray:
     """Sobel: 가로(x)·세로(y) 방향 밝기 변화량을 구해 경계 세기 sqrt(gx² + gy²)를 만든다.
     밝기가 그대로인 곳은 0(검정), 급하게 바뀌는 곳(흉막선·갈비뼈 테두리)은 밝게 보인다.
-    값의 범위가 영상마다 달라 가장 센 경계를 255로 맞춰 보여준다(영상끼리 절대값 비교는 불가)."""
+
+    경계 세기는 영상마다 범위가 달라서 0~255로 맞춰 보여준다(영상끼리 절대값 비교는 불가).
+    이때 최댓값을 255로 맞추면 L/R 마커·글자처럼 아주 밝은 물체 몇 개가 255를 차지해
+    흉막선 같은 희미한 경계가 검게 묻힌다(PR #16 리뷰). 그래서 상위 clip_percent % 값을 255로 맞추고
+    그보다 센 경계는 255로 자른다. clip_percent=100이면 최댓값 기준(버전 1과 같은 결과)이다."""
     # uint8로 미분하면 음수(밝→어두운 경계)가 잘리므로 float64로 계산한다.
     gx = cv2.Sobel(image, cv2.CV_64F, 1, 0, ksize=ksize)
     gy = cv2.Sobel(image, cv2.CV_64F, 0, 1, ksize=ksize)
     magnitude = np.hypot(gx, gy)
 
-    peak = magnitude.max()
+    peak = np.percentile(magnitude, clip_percent)
+    if peak == 0:
+        # 경계 픽셀이 (100 - clip_percent)%보다 적으면 퍼센트 값이 0이 된다 → 최댓값으로 대신한다
+        peak = magnitude.max()
     if peak == 0:  # 완전히 평평한 영상: 경계가 없으므로 전부 0 (0으로 나누기 방지)
         return np.zeros_like(image)
-    return np.round(magnitude / peak * 255).astype(np.uint8)
+    return np.round(np.clip(magnitude / peak, 0, 1) * 255).astype(np.uint8)
 
 
 # 알고리즘 이름 → 함수. 함수 인자 이름은 PARAM_SPECS의 파라미터 이름과 같아야 한다.
