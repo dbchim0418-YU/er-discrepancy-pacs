@@ -1,112 +1,134 @@
-"""홈: 로그인 화면과 로그인 후 대시보드. 주인: 채민
+"""홈: 로그인 화면과 로그인 후 '작업 목록'. 주인: 채민
 
-- 로그인 전: 서비스 소개(왼쪽) + 로그인 카드(오른쪽)
-- 로그인 후: 인사·역할 표시, 역할별 '오늘의 할 일' 숫자, 바로가기 카드
+디자인: 주연 시안 (인사말·이모지·아이콘 카드 없이, 바로 일할 목록)
+- 로그인 전: 가운데 로그인 칸 하나. 이 화면만 연한 회색 배경
+- 로그인 후: 역할별 숫자 3개 + 처리할 케이스 표 (+ 응급의는 케이스 등록 버튼)
 세션 키 접두어: auth_, home_
 """
+import pandas as pd
 import streamlit as st
 
 from core import cases as C
-from core.auth import ROLES, auth_mode, get_current_user, login_fake, login_firebase, logout
+from core.auth import ROLES, auth_mode, get_current_user, login_fake, login_firebase
 from core.db import get_db
+from core.ui import DISCLAIMER, GRADE_LABELS, MUTED, RED, grade_cell_style, overdue_cell_style
 
-DISCLAIMER = "교육용 프로토타입 · 모의 케이스만 사용 · 실제 진단 목적이 아님"
+WEEKDAYS = "월화수목금토일"
 
-# 바로가기: (파일, 아이콘, 제목, 설명, 보이는 역할)
-SHORTCUTS = [
-    ("pages/1_Cases.py", ":material/folder_open:", "케이스",
-     "케이스 등록·검색, 영상 업로드와 보기", ("er", "radiologist", "admin")),
-    ("pages/2_Imaging.py", ":material/image_search:", "영상처리",
-     "흉막선 강조 보기(CLAHE·Unsharp·Sobel), ROI 분석", ("er", "radiologist", "admin")),
-    ("pages/3_Reading.py", ":material/edit_note:", "판독",
-     "예비·최종 소견 입력, 불일치 자동 판정", ("er", "radiologist", "admin")),
-    ("pages/4_Admin.py", ":material/admin_panel_settings:", "관리자",
-     "담당 판독의 배정, 재연락 현황", ("admin",)),
-]
+# 로그인 화면만 배경을 연한 회색으로, 로그인 칸은 흰색으로.
+# .stApp 과 st-key-<key>(st.container(key=...)) 클래스만 쓴다. 로그인하면 이 스타일은 사라진다.
+LOGIN_CSS = """<style>
+.stApp { background-color: #F4F5F7; }
+.st-key-home_login_card { background-color: #FFFFFF; }
+</style>"""
 
 user = get_current_user()
 
 
+def right_text(text: str) -> None:
+    st.markdown(f"<div style='text-align:right'><small style='color:{MUTED}'>{text}</small></div>",
+                unsafe_allow_html=True)
+
+
 def show_login() -> None:
-    left, _, right = st.columns([1.15, 0.1, 1])
-
-    with left:
-        st.markdown("### :material/monitor_heart: ER Discrepancy PACS")
-        st.title("응급실 판독 불일치 관리", anchor=False)
-        st.markdown(
-            "야간 응급실의 **예비 판독**과 영상의학과의 **최종 판독**을 비교해, "
-            "놓친 소견을 자동으로 찾아 **환자 재연락**까지 추적합니다."
-        )
+    st.html(LOGIN_CSS)
+    top_l, top_r = st.columns(2)
+    top_l.markdown("**ER·PACS**")
+    with top_r:
+        right_text("응급실 판독 불일치 관리")
+    for _ in range(7):
         st.write("")
-        for icon, title, desc in [
-            (":material/contrast:", "흉막선 강조 보기", "CLAHE·Gaussian·Unsharp·Sobel로 작은 기흉을 잘 보이게"),
-            (":material/compare_arrows:", "불일치 자동 판정", "유무·좌우·크기를 비교해 중대·경미로 분류"),
-            (":material/phone_callback:", "재연락 추적", "중대 불일치는 24시간 기한으로 재연락 기록"),
-        ]:
-            with st.container(border=True):
-                st.markdown(f"**{icon} {title}**  \n{desc}")
-        st.caption(DISCLAIMER)
 
-    with right:
+    _, mid, _ = st.columns([1.3, 1, 1.3])
+    with mid, st.container(border=True, key="home_login_card"):
+        st.subheader("로그인", anchor=False)
+        st.caption("예비 판독과 최종 판독을 비교하고  \n재연락까지 기록합니다.")
+        if auth_mode() == "firebase":
+            with st.form("auth_login_form", border=False):
+                email = st.text_input("이메일", placeholder="er1@test.com")
+                password = st.text_input("비밀번호", type="password")
+                if st.form_submit_button("로그인", type="primary", width="stretch"):
+                    try:
+                        login_firebase(email, password)
+                        st.rerun()  # 역할에 맞는 메뉴로 다시 그리기
+                    except Exception as exc:
+                        st.error(str(exc))
+            st.caption("테스트 계정은 제출 정보를 확인하세요.")
+        else:
+            st.caption("임시 로그인 모드입니다. 역할을 골라 들어가세요. (개발용)")
+            with st.form("auth_fake_form", border=False):
+                role = st.selectbox("역할", list(ROLES), format_func=lambda r: f"{ROLES[r]} ({r})")
+                name = st.text_input("이름(선택)")
+                if st.form_submit_button("로그인", type="primary", width="stretch"):
+                    login_fake(role, name)
+                    st.rerun()
+
+    for _ in range(12):
         st.write("")
-        with st.container(border=True):
-            st.subheader("로그인", anchor=False)
-            if auth_mode() == "firebase":
-                with st.form("auth_login_form", border=False):
-                    email = st.text_input("이메일", placeholder="er1@test.com")
-                    password = st.text_input("비밀번호", type="password")
-                    if st.form_submit_button("로그인", type="primary", width="stretch"):
-                        try:
-                            login_firebase(email, password)
-                            st.rerun()  # 역할에 맞는 메뉴로 다시 그리기
-                        except Exception as exc:
-                            st.error(str(exc))
-                st.caption("테스트 계정은 팀 노션 또는 제출 정보를 확인하세요.")
-            else:
-                st.info("임시 로그인 모드입니다. 역할을 골라 들어가세요. (개발용)")
-                with st.form("auth_fake_form", border=False):
-                    role = st.selectbox("역할", list(ROLES), format_func=lambda r: f"{ROLES[r]} ({r})")
-                    name = st.text_input("이름(선택)")
-                    if st.form_submit_button("로그인", type="primary", width="stretch"):
-                        login_fake(role, name)
-                        st.rerun()
+    foot_l, foot_r = st.columns(2)
+    foot_l.caption(DISCLAIMER)
+    with foot_r:
+        right_text("초급프로젝트 PBL")
+
+
+def stat_card(label: str, value: int, alert: bool) -> None:
+    """숫자 카드. 기한이 지난 건이 있을 때만 빨간색 (시안: 색 = 확인할 것)."""
+    with st.container(border=True):
+        st.caption(label + (" · :red[확인 필요]" if alert else ""))
+        color = RED if alert else "inherit"
+        st.markdown(f"<span style='font-size:1.6rem;font-weight:700;color:{color}'>{value}</span> <small>건</small>",
+                    unsafe_allow_html=True)
+
+
+def case_table(rows: list[dict]) -> None:
+    df = pd.DataFrame([{
+        "케이스": r["case_id"],
+        "환자": r["patient_id"],
+        "내원": f"{C.to_kst(r['visit_at']):%m/%d %H:%M}" if r.get("visit_at") else "-",
+        "상태": "● " + C.STATE_LABELS.get(r["state"], r["state"]),
+        "불일치": GRADE_LABELS.get(r["grade"], "-"),
+        "재연락 기한": r["due_text"],
+    } for r in rows])
+    styled = df.style.map(grade_cell_style, subset=["불일치"]).map(overdue_cell_style, subset=["재연락 기한"])
+    st.dataframe(styled, hide_index=True, width="stretch")
 
 
 def show_dashboard() -> None:
-    head, out = st.columns([5, 1])
+    now = C.now_utc()
+    kst = C.to_kst(now)
+    head, btn = st.columns([5, 1])
     with head:
-        st.title(f"안녕하세요, {user['name']} 님", anchor=False)
-        st.markdown(f":material/badge: **{ROLES.get(user['role'], user['role'])}** 권한으로 로그인했습니다.")
-    with out:
-        st.write("")
-        if st.button("로그아웃", key="auth_logout", icon=":material/logout:", width="stretch"):
-            logout()
-            st.rerun()
+        st.subheader("작업 목록", anchor=False)
+        st.caption(f"{kst.month}월 {kst.day}일 ({WEEKDAYS[kst.weekday()]}) {kst:%H:%M} 기준")
+    if user["role"] == "er":
+        with btn, st.container(horizontal_alignment="right"):
+            if st.button("케이스 등록", key="home_new_case", type="primary"):
+                st.switch_page("pages/1_Cases.py")
 
-    st.subheader("오늘의 할 일", anchor=False)
     db = get_db()
     if db is None:
-        st.info("Firestore가 연결되지 않아 할 일 숫자를 보여줄 수 없습니다. (secrets.toml 확인)")
+        st.info("Firestore가 연결되지 않아 작업 목록을 보여줄 수 없습니다. (secrets.toml 확인)")
+        return
+    try:
+        cases = C.list_cases(db)
+    except Exception as exc:  # DB 오류가 나도 메뉴는 쓸 수 있게 화면을 멈추지 않는다
+        st.warning(f"작업 목록을 불러오지 못했습니다: {exc}")
+        return
+
+    for col, item in zip(st.columns(3), C.home_summary(cases, user, now)):
+        with col:
+            stat_card(item["label"], item["value"], item.get("alert", False))
+
+    st.write("")
+    rows = C.home_rows(cases, user, now)
+    title, count = st.columns([3, 1])
+    title.markdown("**처리할 케이스**")
+    with count:
+        right_text(f"최근 순 · {len(rows)}건")
+    if rows:
+        case_table(rows)
     else:
-        try:
-            summary = C.home_summary(C.list_cases(db), user)
-        except Exception as exc:  # 홈 화면은 DB 오류가 나도 바로가기는 보여준다
-            st.warning(f"할 일을 불러오지 못했습니다: {exc}")
-        else:
-            for col, item in zip(st.columns(len(summary)), summary):
-                with col:
-                    alert = item.get("alert", False)
-                    st.metric(item["label"], f"{item['value']}건", help=item["help"], border=True, icon=item.get("icon"),
-                              delta="확인 필요" if alert else None, delta_color="inverse", delta_arrow="off")
-
-    st.subheader("바로가기", anchor=False)
-    visible = [s for s in SHORTCUTS if user["role"] in s[4]]
-    for col, (path, icon, title, desc, _) in zip(st.columns(len(visible)), visible):
-        with col, st.container(border=True, height=120):
-            st.page_link(path, label=f"**{title}**", icon=icon)
-            st.caption(desc)
-
-    st.caption(DISCLAIMER)
+        st.caption("처리할 케이스가 없습니다.")
 
 
 if user is None:

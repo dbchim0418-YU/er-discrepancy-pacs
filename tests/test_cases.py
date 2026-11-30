@@ -328,3 +328,34 @@ def test_home_summary_by_role():
     assert values(RAD) == [1, 1, 1]
     assert values(ADMIN) == [1, 2, 1]
     assert all(len(C.home_summary([], u, now)) == 3 for u in (ER, RAD, ADMIN))
+
+
+# ----- 홈 '처리할 케이스' 표 -----
+
+def test_callback_due_text():
+    now = VISIT + dt.timedelta(days=1)
+    case = {"state": "NEEDS_CALLBACK", "callback_due_at": now + dt.timedelta(hours=19, minutes=30)}
+    assert C.callback_due_text(case, now) == ("남은 시간 19시간", False)
+    case["callback_due_at"] = now - dt.timedelta(hours=2, minutes=10)
+    assert C.callback_due_text(case, now) == ("2시간 초과", True)
+    case["callback_due_at"] = now - dt.timedelta(minutes=5)   # 1시간 미만은 분 단위
+    assert C.callback_due_text(case, now) == ("5분 초과", True)
+    case["callback_due_at"] = now + dt.timedelta(minutes=40)
+    assert C.callback_due_text(case, now) == ("남은 시간 40분", False)
+    assert C.callback_due_text({"state": "CALLBACK_DONE", "callback_due_at": now}, now) == ("-", False)
+    assert C.callback_due_text({"state": "NEEDS_CALLBACK", "callback_due_at": None}, now) == ("-", False)
+
+
+def test_home_rows_hides_closed_and_filters_by_role():
+    now = VISIT + dt.timedelta(days=1)
+    rows = [
+        {"case_id": f"C-000{i}", "patient_id": f"MOCK-000{i}", "visit_at": VISIT, "state": state,
+         "created_at": VISIT + dt.timedelta(minutes=i), "assigned_radiologist_uid": rad}
+        for i, (state, rad) in enumerate([("RECEIVED", None), ("FINAL_IN_PROGRESS", "rad1"),
+                                          ("CLOSED", "rad1"), ("PRELIM_DONE", "rad2")], start=1)
+    ]
+    ids = lambda user: [r["case_id"] for r in C.home_rows(rows, user, now)]  # noqa: E731
+    assert ids(ER) == ["C-0004", "C-0002", "C-0001"]          # 최근 순, 종료(C-0003) 제외
+    assert ids(ADMIN) == ["C-0004", "C-0002", "C-0001"]
+    assert ids(RAD) == ["C-0002"]                             # 판독의는 내 배정 케이스만
+    assert len(C.home_rows(rows, ER, now, limit=2)) == 2

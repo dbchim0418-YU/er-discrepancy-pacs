@@ -5,6 +5,7 @@ DB 함수는 core/cases.py, 필드 설계는 docs/data_model.md.
 """
 import datetime as dt
 
+import pandas as pd
 import streamlit as st
 
 from core import cases as C
@@ -12,15 +13,15 @@ from core.auth import ROLES, require_login, require_role
 from core.db import get_db
 from core.image_io import SUPPORTED_FORMATS, ImageFormatError, load_image
 from core.storage import StorageError, read_file
+from core.ui import DISCLAIMER, GRADE_LABELS, grade_cell_style
 from core.viewer import show_image
 from workflow.state import RECEIVED, STATE_LABELS
 
-GRADE_LABELS = {None: "-", "major": "중대", "minor": "경미"}  # None: 불일치 없음 또는 판정 전
 EXTS = sorted({e.lstrip(".") for e in SUPPORTED_FORMATS})
 
 user = require_login()
-st.title("케이스")
-st.caption("교육용 프로토타입 · 모의 케이스만 사용 · 실제 진단 목적이 아님")
+st.subheader("케이스", anchor=False)
+st.caption(DISCLAIMER)
 
 db = get_db()
 if db is None:
@@ -113,7 +114,8 @@ with tab_list:
     if db is not None:
         f1, f2, f3 = st.columns([1, 2, 1])
         pid = f1.text_input("환자 ID", placeholder="0001", key="case_f_pid")
-        states = f2.multiselect("상태", list(STATE_LABELS), format_func=STATE_LABELS.get, key="case_f_states")
+        states = f2.multiselect("상태", list(STATE_LABELS), format_func=STATE_LABELS.get, key="case_f_states",
+                              placeholder="전체")
         grade_opts = ["전체", "major", "minor", "없음"]
         grade = f3.selectbox("불일치", grade_opts, key="case_f_grade",
                              format_func=lambda g: {"major": "중대", "minor": "경미"}.get(g, g))
@@ -145,6 +147,7 @@ with tab_list:
                 "담당 판독의": names.get(r.get("assigned_radiologist_uid"), "미배정"),
                 "불일치": GRADE_LABELS.get(r.get("discrepancy_grade"), "-"),
             } for r in rows]
+            table = pd.DataFrame(table).style.map(grade_cell_style, subset=["불일치"])
             picked = st.dataframe(table, hide_index=True, width="stretch",
                                   on_select="rerun", selection_mode="single-row", key="case_table")
             sel = picked.selection.rows
@@ -183,7 +186,7 @@ with tab_new:
                     for f in files or []:
                         try:
                             C.add_image(db, user, case["case_id"], f.getvalue(), f.name)
-                            st.write(f"✅ {f.name}")
+                            st.write(f"업로드 완료: {f.name}")
                         except (ImageFormatError, StorageError,
                                 C.TransitionError, C.NotFoundError) as exc:
                             st.error(f"{f.name}: {upload_error_message(exc)}")

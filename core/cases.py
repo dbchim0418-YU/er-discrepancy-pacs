@@ -21,6 +21,7 @@ from core.auth import ROLES, require_role
 from core.image_io import load_image
 from core.storage import save_with_record
 from workflow.state import (
+    CLOSED,
     FINAL_IN_PROGRESS,
     GRADE,
     NEEDS_CALLBACK,
@@ -186,10 +187,54 @@ def filter_cases(
     return result
 
 
-def home_summary(cases: Iterable[dict], user: dict, now: Optional[dt.datetime] = None) -> list[dict]:
-    """홈 화면 '오늘의 할 일' 숫자. 역할마다 3개. [{label, value, help, icon, alert?}]
+HOME_TABLE_LIMIT = 20   # 홈 '처리할 케이스' 표에 보여줄 최대 건수
 
-    alert=True면 화면에서 빨간 '확인 필요' 표시를 붙인다.
+
+def callback_due_text(case: dict, now: dt.datetime) -> tuple[str, bool]:
+    """재연락 기한 표시 문구와 기한 지남 여부. 재연락 필요 상태가 아니면 ("-", False).
+
+    1시간 이상이면 시간 단위(내림), 1시간 미만이면 분 단위로 보여준다.
+    예: 남은 시간 19시간 / 남은 시간 40분 / 2시간 초과 / 5분 초과
+    """
+    due = case.get("callback_due_at")
+    if case.get("state") != NEEDS_CALLBACK or due is None:
+        return "-", False
+    overdue = due < now
+    minutes = int(abs((due - now).total_seconds()) // 60)
+    amount = f"{minutes // 60}시간" if minutes >= 60 else f"{max(minutes, 1)}분"
+    return (f"{amount} 초과", True) if overdue else (f"남은 시간 {amount}", False)
+
+
+def home_rows(cases: Iterable[dict], user: dict, now: Optional[dt.datetime] = None,
+              limit: int = HOME_TABLE_LIMIT) -> list[dict]:
+    """홈 '처리할 케이스' 표의 행. 종료된 케이스는 빼고 최근 순으로 limit건.
+
+    판독의는 자기에게 배정된 케이스만, 응급의·관리자는 전체를 본다.
+    각 행: case_id, patient_id, visit_at(UTC), state, grade, due_text, overdue
+    """
+    now = now or now_utc()
+    rows = [c for c in newest_first(list(cases)) if c.get("state") != CLOSED]
+    if user.get("role") == "radiologist":
+        rows = [c for c in rows if c.get("assigned_radiologist_uid") == user.get("uid")]
+    result = []
+    for c in rows[:limit]:
+        due_text, overdue = callback_due_text(c, now)
+        result.append({
+            "case_id": c.get("case_id"),
+            "patient_id": c.get("patient_id"),
+            "visit_at": c.get("visit_at"),
+            "state": c.get("state"),
+            "grade": c.get("discrepancy_grade"),
+            "due_text": due_text,
+            "overdue": overdue,
+        })
+    return result
+
+
+def home_summary(cases: Iterable[dict], user: dict, now: Optional[dt.datetime] = None) -> list[dict]:
+    """홈 화면 '오늘의 할 일' 숫자. 역할마다 3개. [{label, value, help, alert?}]
+
+    alert=True면 화면에서 숫자를 빨갛게 하고 '확인 필요'를 붙인다.
 
     er           내가 등록하고 예비 판독 전 / 재연락 필요 / 재연락 기한 초과
     radiologist  나에게 배정된 최종 판독 대기 / 내가 판독 중 / 내 케이스 중대 불일치
@@ -212,29 +257,27 @@ def home_summary(cases: Iterable[dict], user: dict, now: Optional[dt.datetime] =
     if user.get("role") == "er":
         return [
             {"label": "예비 판독 대기", "value": count(lambda c: c.get("state") == RECEIVED and c.get("created_by") == uid),
-             "help": "내가 등록했고 아직 예비 판독을 마치지 않은 케이스", "icon": ":material/pending_actions:"},
-            {"label": "재연락 필요", "value": callback, "help": "중대 불일치로 환자 재연락이 필요한 케이스",
-             "icon": ":material/phone_callback:"},
-            {"label": "재연락 기한 초과", "value": late, "help": "재연락 기한(판정 후 24시간)이 지난 케이스",
-             "icon": ":material/alarm:", "alert": late > 0},
+             "help": "내가 등록했고 아직 예비 판독을 마치지 않은 케이스"},
+            {"label": "재연락 필요", "value": callback, "help": "중대 불일치로 환자 재연락이 필요한 케이스"},
+            {"label": "재연락 기한 지남", "value": late, "help": "재연락 기한(판정 후 24시간)이 지난 케이스",
+             "alert": late > 0},
         ]
     if user.get("role") == "radiologist":
         mine = lambda c: c.get("assigned_radiologist_uid") == uid  # noqa: E731
         return [
             {"label": "최종 판독 대기", "value": count(lambda c: mine(c) and c.get("state") == PRELIM_DONE),
-             "help": "나에게 배정됐고 예비 판독이 끝난 케이스", "icon": ":material/pending_actions:"},
+             "help": "나에게 배정됐고 예비 판독이 끝난 케이스"},
             {"label": "판독 중", "value": count(lambda c: mine(c) and c.get("state") == FINAL_IN_PROGRESS),
-             "help": "내가 최종 판독을 시작한 케이스", "icon": ":material/edit_note:"},
+             "help": "내가 최종 판독을 시작한 케이스"},
             {"label": "중대 불일치", "value": count(lambda c: mine(c) and c.get("discrepancy_grade") == "major"),
-             "help": "내 케이스 중 예비·최종 판독이 크게 다른 케이스", "icon": ":material/warning:"},
+             "help": "내 케이스 중 예비·최종 판독이 크게 다른 케이스"},
         ]
     return [
         {"label": "담당 미배정", "value": count(lambda c: c.get("state") in ASSIGN_STATES and not c.get("assigned_radiologist_uid")),
-         "help": "판독 시작 전인데 담당 판독의가 없는 케이스", "icon": ":material/person_add:"},
-        {"label": "재연락 필요", "value": callback, "help": "중대 불일치로 환자 재연락이 필요한 케이스",
-         "icon": ":material/phone_callback:"},
-        {"label": "재연락 기한 초과", "value": late, "help": "재연락 기한(판정 후 24시간)이 지난 케이스",
-         "icon": ":material/alarm:", "alert": late > 0},
+         "help": "판독 시작 전인데 담당 판독의가 없는 케이스"},
+        {"label": "재연락 필요", "value": callback, "help": "중대 불일치로 환자 재연락이 필요한 케이스"},
+        {"label": "재연락 기한 지남", "value": late, "help": "재연락 기한(판정 후 24시간)이 지난 케이스",
+             "alert": late > 0},
     ]
 
 
