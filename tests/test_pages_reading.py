@@ -13,6 +13,7 @@ import core.db
 from core import cases as C
 from tests.dicom_helpers import dicom_bytes
 from tests.fake_firestore import FakeFirestore
+from workflow import ai_check as AIC
 from workflow import state as S
 
 READING = "../pages/3_Reading.py"
@@ -31,6 +32,7 @@ def db(monkeypatch, tmp_path):
     case = C.create_case(d, ER, "MOCK-9001", C.now_utc() - dt.timedelta(hours=1), "흉통")
     C.add_image(d, ER, case["case_id"], dicom_bytes(np.full((16, 20), 90)), "chest.dcm", storage_root=tmp_path)
     monkeypatch.setattr(core.db, "get_db", lambda: d)
+    monkeypatch.setattr(AIC, "default_predictor", lambda: None)   # 실제 AI 모델은 돌리지 않음 (아래 AI 테스트에서 바꿈)
     d.storage_root = str(tmp_path)
     return d
 
@@ -145,3 +147,65 @@ def test_bad_input_shows_reason(db):
     at.button(key="read_prelim_submit").click().run()
     assert any("영상을 1장 이상" in e.value for e in at.error)
     assert C.get_case(db, "C-0002")["state"] == S.RECEIVED
+
+
+# ----- 예비 소견 AI 경고 (workflow/ai_check.py, 주연 imaging/ai.py 연결) -----
+
+def fake_ai(score):
+    return lambda image: {"score": score, "flag": score >= 0.05, "threshold": 0.05, "model": "test-model", "version": "1"}
+
+
+def prelim_ai(db) -> dict:
+    return db.read("readings/C-0001_prelim").get("ai_check")
+
+
+def test_ai_warning_when_absent_and_saved_with_prelim(db, monkeypatch):
+    monkeypatch.setattr(AIC, "default_predictor", lambda: fake_ai(0.31))
+    at = open_page(db, READING, ER)
+    no_errors(at)
+    assert at.radio(key="read_prelim_finding").value == "absent"
+    assert any("기흉 가능성을 높게" in w.value for w in at.warning)
+
+    at.button(key="read_prelim_submit").click().run()
+    no_errors(at)
+    assert state_of(db) == S.PRELIM_DONE                                  # 경고가 떠도 저장은 됨
+    ai = prelim_ai(db)
+    assert (ai["warned"], ai["flag"], ai["score"], ai["model"]) == (True, True, 0.31, "test-model")
+
+
+def test_ai_warning_then_changed_to_present_is_recorded(db, monkeypatch):
+    # 경고를 보고 소견을 "있음"으로 바꾼 경우 = AI가 잡은 사례. 경고 표시 기록이 남아야 한다
+    monkeypatch.setattr(AIC, "default_predictor", lambda: fake_ai(0.31))
+    at = open_page(db, READING, ER)
+    at.radio(key="read_prelim_finding").set_value("present").run()
+    assert not any("기흉 가능성을 높게" in w.value for w in at.warning)   # "있음"에는 경고 없음
+    at.button(key="read_prelim_submit").click().run()
+    no_errors(at)
+    ai = prelim_ai(db)
+    assert db.read("readings/C-0001_prelim")["finding"] == "present" and ai["warned"] is True
+
+
+def test_no_warning_when_ai_score_low(db, monkeypatch):
+    monkeypatch.setattr(AIC, "default_predictor", lambda: fake_ai(0.01))
+    at = open_page(db, READING, ER)
+    assert not at.warning and any("기흉 점수 0.01" in c.value for c in at.caption)
+    at.button(key="read_prelim_submit").click().run()
+    assert prelim_ai(db)["warned"] is False
+
+
+def test_ai_unavailable_does_not_block(db):
+    at = open_page(db, READING, ER)                                       # fixture: AI 없음
+    no_errors(at)
+    assert any("AI 보조 확인 사용 불가" in c.value for c in at.caption)
+    at.button(key="read_prelim_submit").click().run()
+    no_errors(at)
+    assert state_of(db) == S.PRELIM_DONE and prelim_ai(db)["available"] is False
+
+
+def test_ai_error_does_not_break_page(db, monkeypatch):
+    def broken(image):
+        raise RuntimeError("가중치를 받지 못함")
+    monkeypatch.setattr(AIC, "default_predictor", lambda: broken)
+    at = open_page(db, READING, ER)
+    no_errors(at)
+    assert any("가중치를 받지 못함" in c.value for c in at.caption)

@@ -117,6 +117,7 @@ counters/cases                      채민  케이스 번호 카운터
 | `author_uid`, `created_at` | string, timestamp | | 처음 작성한 사람·시각 |
 | `updated_by`, `updated_at` | string, timestamp | | 마지막으로 고친 사람·시각 |
 | `revisions` | array | | 수정 이력. 한 줄 = 바뀌기 전 버전 `{finding, side, size, memo, by_uid, at}`. 지우지 않는다 |
+| `ai_check` | map (예비만, 없을 수 있음) | `{score: 0.31, flag: true, warned: true, ...}` | 예비 소견을 저장할 때의 AI 보조 확인 (`workflow/ai_check.py`). `available`, `flag`, `score`, `threshold`, `model`, `version`, `image_id`(가장 높은 점수 영상), `warned`("없음"일 때 경고를 보여 줬는지, 경고 뒤 소견을 바꿔도 true), `error`, `checked_at`. AI를 돌리지 않고 수정하면 이전 값 유지 |
 
 ### `discrepancies/{자동ID}` (예찬)
 

@@ -18,6 +18,7 @@ from typing import Callable, Optional
 
 from core import cases as C
 from workflow import actions as A
+from workflow.ai_check import ai_check_text
 from workflow.readings import FINAL, PRELIM
 from workflow.state import FINAL_IN_PROGRESS, PRELIM_DONE, RECEIVED, STATE_LABELS
 
@@ -99,6 +100,7 @@ def build_case_report(
             "written_at": fmt_time(doc.get("created_at")),
             "updated_by": who(doc.get("updated_by", doc.get("author_uid"))),
             "updated_at": fmt_time(doc.get("updated_at")),
+            "ai": ai_check_text(doc["ai_check"]) if doc.get("ai_check") else None,   # 예비 소견만 (AI 경고)
             "revisions": [
                 {"text": reading_text(r), "memo": r.get("memo") or "", "by": who(r.get("by_uid")), "at": fmt_time(r.get("at"))}
                 for r in doc.get("revisions", [])
@@ -265,6 +267,8 @@ def report_markdown(r: dict) -> str:
         out.append(f"- 소견: **{block['text']}**")
         if block["memo"]:
             out.append(f"- 메모: {block['memo']}")
+        if block.get("ai"):
+            out.append(f"- AI 보조 확인: {block['ai']}")
         out.append(f"- 작성: {block['author']} · {block['written_at']}")
         if block["revisions"]:
             out.append(f"- 수정 {len(block['revisions'])}회 (마지막: {block['updated_by']} · {block['updated_at']})")
