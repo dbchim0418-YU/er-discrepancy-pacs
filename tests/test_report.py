@@ -115,11 +115,69 @@ def test_overdue_callback_is_marked(db):
 
 # ----- 처리 이력 (주연 imaging/history.py 연결) -----
 
-def test_processing_not_ready_is_shown_as_pending(db):
-    # get_processing_history가 아직 NotImplementedError → "준비 중" (완성되면 이 파일 수정 없이 채워짐)
+def test_processing_not_ready_is_shown_as_pending(db, monkeypatch):
+    # 처리 이력 함수가 아직 구현 전(NotImplementedError)이면 "준비 중". #38 머지 전후 모두 통과하게 직접 흉내 낸다
+    from imaging import history as H
+
+    def not_ready(db, image_id):
+        raise NotImplementedError
+    monkeypatch.setattr(H, "get_processing_history", not_ready, raising=False)
     r = R.load_case_report(db, "C-0001")
     assert r["processing"] is None
     assert "준비 중" in R.report_markdown(r)
+
+
+def test_old_skeleton_signature_is_shown_as_pending(db, monkeypatch):
+    # #38 머지 전 뼈대: get_processing_history(image_id) 인자 1개 → 부르지 않고 "준비 중"
+    from imaging import history as H
+
+    def skeleton(image_id):
+        raise AssertionError("부르면 안 됨")
+    monkeypatch.setattr(H, "get_processing_history", skeleton, raising=False)
+    assert R.load_case_report(db, "C-0001")["processing"] is None
+
+
+def test_default_loader_calls_with_db_and_image_id(db, monkeypatch):
+    # 주연과 정한 호출 형태 get_processing_history(db, image_id) 하나만 쓴다 (PR #36·#38 리뷰)
+    from imaging import history as H
+    calls = []
+    monkeypatch.setattr(H, "get_processing_history", lambda d, image_id: calls.append((d, image_id)) or [],
+                        raising=False)
+    r = R.load_case_report(db, "C-0001")
+    image_id = C.list_images(db, "C-0001")[0]["image_id"]
+    assert calls == [(db, image_id)] and r["processing"] == []
+
+
+def test_real_errors_in_processing_loader_are_not_hidden(db, monkeypatch):
+    # 처리 이력 함수 안의 진짜 오류(예: TypeError)는 삼키지 않고 그대로 올린다 (PR #36 리뷰)
+    from imaging import history as H
+
+    def broken(db, image_id):
+        raise TypeError("버그")
+    monkeypatch.setattr(H, "get_processing_history", broken, raising=False)
+    with pytest.raises(TypeError, match="버그"):
+        R.load_case_report(db, "C-0001")
+
+
+def test_pipe_and_newline_in_memo_do_not_break_tables(db):
+    # 메모에 '|'와 줄바꿈이 있어도 표 한 줄은 칸 4개 그대로 (PR #36 리뷰)
+    A.save_prelim(db, ER, "C-0001", S.RECEIVED, {"finding": "absent"})
+    C.assign_radiologist(db, ADMIN, "C-0001", "rad1")
+    A.start_final(db, RAD, "C-0001")
+    A.save_final(db, RAD, "C-0001", {"finding": "present", "side": "left", "size": "small"})
+    A.save_callback(db, ER, "C-0001", "no_answer", note="보호자 번호 010|1234\n다시 연락")
+    md = R.report_markdown(R.load_case_report(db, "C-0001", processing_loader=NO_PROCESSING))
+    row = next(line for line in md.splitlines() if "보호자 번호" in line)
+    assert row.replace("\\|", "").count("|") == 5          # 칸 4개 → 구분선 5개
+    assert "010\\|1234 다시 연락" in row
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [("a|b", "a\\|b"), ("줄1\n줄2", "줄1 줄2"), (None, "-"), ("", "-"), (3, "3")],
+)
+def test_cell(value, expected):
+    assert R.cell(value) == expected
 
 
 def test_processing_rows_with_change_rates(db):

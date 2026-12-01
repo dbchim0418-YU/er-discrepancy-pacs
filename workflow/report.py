@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import inspect
 from typing import Callable, Optional
 
 from core import cases as C
@@ -50,6 +51,12 @@ def reading_text(r: Optional[dict]) -> str:
     if r.get("size"):
         parts.append(SIZE_LABELS.get(r["size"], r["size"]))
     return " · ".join(parts)
+
+
+def cell(value) -> str:
+    """Markdown 표 칸에 넣을 글자. '|'와 줄바꿈이 있으면 표가 깨져서 바꾼다 (PR #36 리뷰)."""
+    text = "-" if value is None or value == "" else str(value)
+    return text.replace("\\", "\\\\").replace("|", "\\|").replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
 
 
 def change_percent(before: Optional[float], after: Optional[float]) -> Optional[float]:
@@ -182,21 +189,23 @@ def _processing_row(p: dict, who: Callable) -> dict:
 def default_processing_loader(db, case: dict, images: list[dict]) -> Optional[list[dict]]:
     """주연의 처리 이력 조회 함수로 케이스 영상들의 처리 이력을 모은다.
 
-    아직 구현 전이거나(NotImplementedError) 형태가 달라 부를 수 없으면 None → 리포트에 "준비 중"으로 표시.
-    완성되면 이 파일을 고치지 않아도 리포트에 처리 이력이 채워진다.
+    호출 형태는 주연과 정한 get_processing_history(db, image_id) 하나다 (PR #36·#38 리뷰).
+    함수가 아직 구현 전(NotImplementedError)이면 None → 리포트에 "준비 중"으로 표시.
+    그 밖의 오류는 숨기지 않고 그대로 올린다(진짜 버그가 묻히지 않게).
     """
     try:
         from imaging import history as H
     except ImportError:
         return None
+    # #38 머지 전의 뼈대는 get_processing_history(image_id) 인자 1개 + NotImplementedError라 "준비 중"으로 본다.
+    # 오류를 잡아서 넘기지 않고 인자 개수로 미리 구분해서, 함수 안의 진짜 오류는 숨기지 않는다.
+    if len(inspect.signature(H.get_processing_history).parameters) < 2:
+        return None
     rows = []
     for img in images:
         image_id = img.get("image_id")
         try:
-            try:
-                found = H.get_processing_history(db, image_id)
-            except TypeError:
-                found = H.get_processing_history(image_id)
+            found = H.get_processing_history(db, image_id)
         except NotImplementedError:
             return None
         rows.extend(found or [])
@@ -243,7 +252,8 @@ def report_markdown(r: dict) -> str:
     ]
     if r["images"]:
         out += ["| 파일 | 크기 | 형식 | 등록(한국) |", "| --- | --- | --- | --- |"]
-        out += [f"| {i['filename']} | {i['size']} | {i['format']} | {i['uploaded_at']} |" for i in r["images"]]
+        out += [f"| {cell(i['filename'])} | {cell(i['size'])} | {cell(i['format'])} | {cell(i['uploaded_at'])} |"
+                for i in r["images"]]
     else:
         out.append("등록된 영상 없음")
 
@@ -278,7 +288,8 @@ def report_markdown(r: dict) -> str:
                     + (" · **기한 지남**" if f["overdue"] else "")]
             if f["attempts"]:
                 out += ["", "| 시각(한국) | 결과 | 기록한 사람 | 메모 |", "| --- | --- | --- | --- |"]
-                out += [f"| {a['at']} | {a['result']} | {a['by']} | {a['note'] or '-'} |" for a in f["attempts"]]
+                out += [f"| {cell(a['at'])} | {cell(a['result'])} | {cell(a['by'])} | {cell(a['note'])} |"
+                        for a in f["attempts"]]
             else:
                 out.append("- 아직 재연락 기록 없음")
         elif f and f["kind"] == "review":
@@ -296,8 +307,9 @@ def report_markdown(r: dict) -> str:
         for p in r["processing"]:
             mean = "-" if p["mean_change"] is None else f"{p['mean_change']:+.1f}%"
             contrast = "-" if p["contrast_change"] is None else f"{p['contrast_change']:+.1f}%"
-            out.append(f"| {p['at']} | {p['chain']} | {p['roi']} | {mean} | {contrast} | {p['by']} |")
+            out.append(f"| {cell(p['at'])} | {cell(p['chain'])} | {cell(p['roi'])} | {mean} | {contrast} | {cell(p['by'])} |")
 
     out += ["", "## 상태 변경 이력", "", "| 시각(한국) | 이전 → 다음 | 실행 | 이유 |", "| --- | --- | --- | --- |"]
-    out += [f"| {h['at']} | {h['from']} → {h['to']} | {h['by']} | {h['reason']} |" for h in r["history"]]
+    out += [f"| {cell(h['at'])} | {cell(h['from'])} → {cell(h['to'])} | {cell(h['by'])} | {cell(h['reason'])} |"
+            for h in r["history"]]
     return "\n".join(out) + "\n"

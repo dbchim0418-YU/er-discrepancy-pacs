@@ -183,7 +183,11 @@ with left:
             st.error("영상 기록은 있지만 서버에 파일이 없습니다. 관리자에게 알려주세요.")
         except ImageFormatError as exc:
             st.error(str(exc))
-        st.caption("흉막선 강조 보기는 '영상처리' 메뉴에서 볼 수 있습니다.")
+        try:   # 이 케이스 영상을 영상처리 화면에서 바로 연다 (PR #38의 ?case=)
+            st.page_link("pages/2_Imaging.py", label="이 케이스를 영상처리(흉막선 강조 보기)에서 열기",
+                         query_params={"case": case_id})
+        except Exception:   # 메뉴에 없는 실행 환경(단독 실행·테스트)에서는 안내만
+            st.caption("흉막선 강조 보기는 '영상처리' 메뉴에서 볼 수 있습니다.")
     else:
         st.info("등록된 영상이 없습니다. 케이스 메뉴에서 영상을 올리세요.")
 
@@ -302,13 +306,19 @@ with st.expander("상태 변경 이력"):
 st.divider()
 st.markdown("**케이스 요약 리포트**")
 st.caption("저장된 소견·판정·재연락·처리 이력·상태 이력으로 그때그때 만듭니다. 기록이 바뀌면 리포트도 바로 바뀝니다.")
-try:
-    report = R.load_case_report(db, case_id)
-except ACTION_ERRORS as exc:
-    st.error(f"리포트를 만들지 못했습니다: {exc}")
-else:
-    markdown = R.report_markdown(report)
-    with st.expander("리포트 보기"):
-        st.markdown(markdown)
-    st.download_button("리포트 내려받기 (.md)", markdown.encode("utf-8"),
-                       file_name=f"{case_id}_요약리포트.md", mime="text/markdown", key=f"read_report_dl_{case_id}")
+# 화면을 다시 그릴 때마다 만들면 DB를 매번 더 읽으므로, 버튼을 누른 케이스만 만든다 (PR #36 리뷰)
+report_key = f"read_report_{case_id}"
+if st.button("리포트 만들기", key=f"read_report_make_{case_id}"):
+    st.session_state[report_key] = True
+if st.session_state.get(report_key):
+    try:
+        report = R.load_case_report(db, case_id)
+    except ACTION_ERRORS as exc:
+        st.error(f"리포트를 만들지 못했습니다: {exc}")
+    else:
+        markdown = R.report_markdown(report)
+        with st.expander("리포트 보기", expanded=True):
+            st.markdown(markdown)
+        st.download_button("리포트 내려받기 (.md)", markdown.encode("utf-8"),
+                           file_name=f"{case_id}_요약리포트.md", mime="text/markdown",
+                           key=f"read_report_dl_{case_id}")

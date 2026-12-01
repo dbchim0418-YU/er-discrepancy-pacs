@@ -256,7 +256,7 @@ def save_callback(db, user: dict, case_id: str, result: str, note: str = "") -> 
         tx.set(ref, updated)
         return updated
 
-    updated = C._run_in_transaction(db, work)
+    updated = C.run_in_transaction(db, work)
     if updated.get("callback_result") not in CALLBACK_DONE_RESULTS:
         return case                 # 부재: 상태 그대로
     payload = {"callback_result": updated["callback_result"]}
@@ -290,7 +290,7 @@ def save_review_memo(db, user: dict, case_id: str, memo: str) -> dict:
         tx.set(ref, updated)
         return updated
 
-    C._run_in_transaction(db, work)
+    C.run_in_transaction(db, work)
     return C.update_case_state(
         db, case_id, NEEDS_REVIEW, CLOSED, user["uid"], "경미 불일치 확인",
         check=lambda c: check_transition(c, CLOSED, user, payload),
