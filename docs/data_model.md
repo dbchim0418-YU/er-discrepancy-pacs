@@ -131,14 +131,28 @@ counters/cases                      채민  케이스 번호 카운터
 - 재연락·확인 메모는 **트랜잭션 안에서 판정 문서를 다시 읽고** 저장한다. 두 사람이 동시에 기록해도 사라지지 않고, 이미 완료된 판정에는 더 쌓이지 않는다 (PR #24 리뷰)
 - 판정 문서에는 작성자가 없다. 판정은 시스템이 하고, 실행 기록은 `history`(`by_uid = null`)에 남는다
 
-### `processing` (주연)
+### `processing/{processing_id}` (주연, `imaging/history.py`)
 
-세부 필드는 주연이 정해서 추가한다. 공통으로 꼭 넣을 필드:
+강조 보기를 어느 영상에, 어떤 설정으로, 누가, 언제 적용했는지 남긴다. 저장은 영상처리 화면의 "처리 이력 저장" 버튼(케이스 영상일 때만).
 
-| 필드 | 이유 |
-| --- | --- |
-| `case_id`, `image_id` | 어느 케이스의 어떤 영상을 처리했는지 |
-| `created_by`, `created_at` | 누가·언제 |
+| 필드 | 타입 | 예시 | 설명 |
+| --- | --- | --- | --- |
+| `processing_id` | string | 자동 ID | 문서 ID와 같은 값 |
+| `case_id` | string | `C-0004` | 어느 케이스 (공통 규칙) |
+| `image_id` | string | 자동 ID | 어느 영상. 저장할 때 이 영상이 그 케이스 것인지 확인 |
+| `steps` | array of map | `[{"algorithm": "clahe", "clip_limit": 2.0, "tile_size": 8, "version": "1"}, ...]` | 단계별 **실제 적용 값**(기본값까지 채움) + 알고리즘 버전. 순서대로 적용 (최대 3단계) |
+| `roi` | map \| null | `{"x": 805, "y": 862, "w": 230, "h": 230}` | ROI(픽셀, 왼쪽 위 기준). ROI를 끄면 null |
+| `stats` | map \| null | `{"before": {...}, "after": {...}, "diff": {...}}` | ROI 통계 요약. 각 칸에 `mean`·`std`·`median`·`min`·`max`. 히스토그램(256칸)은 무거워서 저장 안 함 |
+| `image_shape` | array | `[1955, 1841]` | [높이, 너비]. ROI가 영상의 어느 부분인지 알려고 |
+| `window` | array \| null | `[0.0, 30000.0]` | DICOM 표시 범위. 통계가 이 window 적용 후 밝기(0~255) 기준이라 재현에 필요 |
+| `result_path` | string | `results/{image_id}/{processing_id}.png` | 처리 결과 PNG (서버 저장소 기준) |
+| `record_key` | string | 16자리 | 영상·설정·ROI로 만든 값. 같은 사람이 같은 설정을 60초 안에 다시 저장하면 새로 만들지 않음 |
+| `created_by` | string | UID | 저장한 사람 (공통 규칙) |
+| `created_at` | timestamp | | UTC (공통 규칙) |
+
+- 조회: `get_processing_history(db, image_id)` → 최신순. `image_id` 한 조건으로만 거르고 정렬은 파이썬에서 해서 복합 색인이 필요 없다.
+- 저장 순서: 결과 파일 → DB 기록. DB 기록이 실패하면 파일을 지운다(`save_with_record`).
+- 예찬 요약 리포트(`workflow/report.py`)가 `steps`·`roi`·`stats`·`created_by`·`created_at`을 읽어 처리 이력 칸을 채운다.
 
 ---
 
@@ -192,4 +206,4 @@ counters/cases                      채민  케이스 번호 카운터
 
 1. ~~`assigned_radiologist_uid`, `callback_due_at`, `history` 하위 컬렉션~~ → **확정** (11/30, `docs/state_rules.md` 9절)
 2. ~~시스템 전환의 `by_uid` 값~~ → **null로 확정** (PR #21 리뷰)
-3. ~~`readings`·`discrepancies` 세부 필드~~ → 3절에 추가 (예찬). `processing` 세부 필드는 주연이 추가
+3. ~~`readings`·`discrepancies` 세부 필드~~ → 3절에 추가 (예찬). ~~`processing` 세부 필드~~ → 3절에 추가 (주연)
