@@ -5,6 +5,7 @@
 방법: SIIM 학습 영상에서 기흉 300장 + 정상 300장을 무작위(시드 11)로 골라 두 모델 점수를 낸다.
 지표: AUC(기흉 점수가 정상 점수보다 높을 확률), 기준값별 민감도(기흉을 찾은 비율)·특이도(정상을 정상으로 본 비율)
 주의: ResNet50-512는 학습 데이터에 SIIM이 포함돼(가중치 이름 pc-nih-rsna-siim-vin) 여기서 잰 성능은 과대평가일 수 있다.
+      SIIM 영상은 NIH ChestX-ray14 출신이고 두 모델 모두 NIH로 학습해서 DenseNet 결과도 과대평가일 수 있다.
 준비: data/siim/train-rle.csv, data/siim/dicom-images-train/ + torch·torchxrayvision (가중치는 처음 실행 때 자동 다운로드)
 실행: 저장소 폴더에서  .venv/bin/python experiments/ai_threshold.py   (몇 분 걸림)
 """
@@ -62,7 +63,7 @@ for kind in ("densenet", "resnet"):
     sp = np.array([score(images[i]) for i in P])
     sn = np.array([score(images[i]) for i in N])
     small = np.array([s for i, s in zip(P, sp) if area[i] <= small_cut])
-    name = "DenseNet121-224 (SIIM으로 학습 안 함)" if kind == "densenet" else "ResNet50-512 (학습 데이터에 SIIM 포함)"
+    name = "DenseNet121-224 (SIIM 라벨로 학습 안 함, NIH 영상은 겹칠 수 있음)" if kind == "densenet" else "ResNet50-512 (학습 데이터에 SIIM 포함)"
     print(f"\n[{name}]  AUC {auc(sp, sn):.3f} / 작은 기흉(면적 ≤ {small_cut:.0f}px) AUC {auc(small, sn):.3f}")
     print(f"  점수 중앙값: 기흉 {np.median(sp):.3f} / 정상 {np.median(sn):.3f}")
     if kind == "resnet":
