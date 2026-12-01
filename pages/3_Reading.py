@@ -13,6 +13,7 @@ from core.image_io import ImageFormatError, load_image
 from core.storage import read_file
 from core.viewer import show_image
 from workflow import actions as A
+from workflow import report as R
 from workflow import state as S
 from workflow.readings import FINAL, PRELIM
 
@@ -296,3 +297,18 @@ with st.expander("상태 변경 이력"):
         frm = S.STATE_LABELS.get(h["from_state"], "-") if h["from_state"] else "-"
         by = "시스템" if h["by_uid"] is None else names.get(h["by_uid"], h["by_uid"])
         st.write(f"{fmt_time(h['at'])} · {frm} → {S.STATE_LABELS.get(h['to_state'], h['to_state'])} · {by} · {h['reason']}")
+
+# ----- 케이스 요약 리포트 (안내문 2쪽: 검토 메모와 요약 리포트) -----
+st.divider()
+st.markdown("**케이스 요약 리포트**")
+st.caption("저장된 소견·판정·재연락·처리 이력·상태 이력으로 그때그때 만듭니다. 기록이 바뀌면 리포트도 바로 바뀝니다.")
+try:
+    report = R.load_case_report(db, case_id)
+except ACTION_ERRORS as exc:
+    st.error(f"리포트를 만들지 못했습니다: {exc}")
+else:
+    markdown = R.report_markdown(report)
+    with st.expander("리포트 보기"):
+        st.markdown(markdown)
+    st.download_button("리포트 내려받기 (.md)", markdown.encode("utf-8"),
+                       file_name=f"{case_id}_요약리포트.md", mime="text/markdown", key=f"read_report_dl_{case_id}")

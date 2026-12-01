@@ -94,7 +94,7 @@
 | --- | --- | --- |
 | 자동화 테스트 결과 (전체 개수, 영역별 개수) | 예찬 (취합) | 최종 커밋에서 `pytest` 실행 결과 캡처 |
 | 배포 결과 (JCloud 주소 접속, 재시작 후 유지, 실행·복구 방법) | 채민 | README 배포 절 |
-| 알려진 오류와 한계 | 각자 → 예찬 취합 | Issue 목록 |
+| 알려진 오류와 한계 | 각자 → 예찬 취합 | Issue 목록, `docs/state_rules.md`의 "알려진 한계" |
 | 데이터 출처·이용 조건 (SIIM-ACR 등, 모의 케이스 표시) | 주연 | 데이터셋 정리 문서, `scripts/pick_samples.py`(#27) |
 | AI·외부 자료 활용 | 각자 → 예찬 취합 | 각 PR의 "AI 사용" 항목 |
 
@@ -110,7 +110,7 @@
 | --- | --- | --- | --- |
 | 성명·학번·GitHub 계정 | | | |
 | 담당 역할 | 기반·DB·배포·화면 디자인 | 영상처리·ROI | 판독·불일치·재연락, 보고서 취합 |
-| 실제 구현 내용과 코드 위치 | | | `workflow/state.py`, `workflow/discrepancy.py`, `workflow/readings.py`, `workflow/actions.py`, `workflow/report.py`(예정), `pages/3_Reading.py`, `pages/4_Admin.py`, `docs/state_rules.md`, `docs/verification_plan.md` |
+| 실제 구현 내용과 코드 위치 | | | `workflow/state.py`, `workflow/discrepancy.py`, `workflow/readings.py`, `workflow/actions.py`, `workflow/report.py`, `pages/3_Reading.py`, `pages/4_Admin.py`, `docs/state_rules.md`, `docs/verification_plan.md` |
 | Issue 링크 | | | #6, #12, #13 |
 | PR 링크 | | | #7, #14, #24, #31 (+ 리포트·문서 PR) |
 | 리뷰한 PR과 주요 내용 | | | #9, #11, #16, #18, #20, #21, #22, #23, #26, #29 |

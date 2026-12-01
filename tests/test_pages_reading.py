@@ -107,6 +107,14 @@ def test_full_flow_on_screens(db):
     no_errors(at)
     assert state_of(db) == S.CLOSED
 
+    # 6. 판독 화면 아래에 케이스 요약 리포트가 보인다 (전체 흐름이 한 리포트에)
+    at = open_page(db, READING, ER)
+    at.radio(key="read_view").set_value("전체 케이스").run()
+    no_errors(at)
+    report = "\n".join(m.value for m in at.markdown)
+    assert "케이스 요약 리포트: C-0001" in report
+    assert "중대 불일치" in report and "연락 완료" in report and "종료" in report
+
 
 def test_screens_follow_roles(db):
     # 판독의는 접수 케이스에서 예비 소견 입력칸이 없다
