@@ -3,12 +3,20 @@
 규칙 문서: docs/state_rules.md 5절(불일치 판정), 6절(재연락)
 
 Firestore discrepancies 컬렉션 필드(개발 규칙 5번):
-case_id, grade, fields, callback_status, callback_result, due_at, resolved_by, resolved_at
+case_id, grade, fields, prelim, final, callback_status, callback_attempts, callback_result,
+due_at, review_memo, resolved_by, resolved_at, created_at
+판정할 때마다 문서를 새로 만든다(이전 판정은 지우지 않음). 케이스의 최신 판정은 created_at이 가장 늦은 문서다.
 """
 from __future__ import annotations
 
+import datetime as dt
+from typing import Optional
+
+from core.auth import require_role
 from workflow.state import (
     ABSENT,
+    CALLBACK_DONE_RESULTS,
+    CALLBACK_RESULT,
     FINDING,
     GRADE_MAJOR,
     GRADE_MINOR,
@@ -18,6 +26,14 @@ from workflow.state import (
     SIZE,
     SUSPECTED,
 )
+
+# 재연락 기한: 중대 불일치 판정 후 24시간 (2026-11-30 확정, 보고서에 "교육용 가정"으로 명시)
+CALLBACK_HOURS = 24
+
+# callback_status 값
+CALLBACK_PENDING = "pending"   # 재연락 필요 (중대)
+CALLBACK_FINISHED = "done"     # 연락 완료 또는 재내원 예약
+REVIEW_MEMO_MAX = 500
 
 # 좌우 값을 "어느 쪽에 기흉이 있다고 봤는가"의 집합으로 바꾼다.
 # 예: 좌 → 양쪽이면 {"left"} → {"left", "right"}, 최종에만 있는 "right"가 놓친 쪽이다.
@@ -124,4 +140,133 @@ def _check_value(name: str, value, allowed: tuple) -> None:
         raise ValueError(f"허용되지 않은 값입니다: {name}={value!r} (가능한 값: {', '.join(allowed)})")
 
 
-# TODO(예찬): record_callback(), 기한 초과 목록 (재연락 기한은 회의 확정 후, DB 함수가 나온 뒤 구현)
+# ======================================================================
+# 판정 기록과 재연락 (1단계: DB 없이 저장할 문서를 만드는 순수 함수)
+# 2단계에서 core.cases.update_case_state()와 연결한다.
+# ======================================================================
+
+def callback_due_at(judged_at: dt.datetime) -> dt.datetime:
+    """재연락 기한 = 중대 불일치 판정 시각 + CALLBACK_HOURS(24시간)."""
+    _check_utc(judged_at)
+    return judged_at + dt.timedelta(hours=CALLBACK_HOURS)
+
+
+def build_discrepancy_doc(case_id: str, prelim: dict, final: dict, judged_at: dt.datetime) -> Optional[dict]:
+    """예비·최종 소견을 비교해 판정 기록 문서를 만든다. 일치하면 None(저장할 불일치 없음).
+
+    - 중대: 재연락 필요(callback_status="pending"), 기한 = 판정 + 24시간
+    - 경미: 응급의 확인 메모가 필요(review_memo가 채워지면 해결)
+    비교에 쓴 예비·최종 소견도 함께 남겨, 나중에 최종 판독이 수정돼도 이 판정의 근거를 다시 볼 수 있게 한다.
+    """
+    _check_utc(judged_at)
+    if not isinstance(case_id, str) or not case_id.strip():
+        raise ValueError("케이스 ID가 없습니다.")
+    p, f = validate_reading(prelim), validate_reading(final)
+    result = compare_readings(p, f)
+    if result is None:
+        return None
+
+    major = result["grade"] == GRADE_MAJOR
+    return {
+        "case_id": case_id.strip(),
+        "grade": result["grade"],
+        "fields": result["fields"],
+        "prelim": p,
+        "final": f,
+        "callback_status": CALLBACK_PENDING if major else None,
+        "callback_attempts": [],
+        "callback_result": None,
+        "due_at": callback_due_at(judged_at) if major else None,
+        "review_memo": None,
+        "resolved_by": None,
+        "resolved_at": None,
+        "created_at": judged_at,
+    }
+
+
+def judgement_of(doc: Optional[dict]) -> Optional[dict]:
+    """판정 기록 문서에서 판정 결과만 꺼낸다. {"grade", "fields"} 또는 None(일치·판정 전).
+
+    최종 판독을 수정한 뒤 다시 판정할 때 rejudged_state(..., previous_result=이 값)으로 넘긴다.
+    """
+    if doc is None:
+        return None
+    return {"grade": doc["grade"], "fields": list(doc["fields"])}
+
+
+def case_summary_fields(doc: Optional[dict]) -> dict:
+    """케이스 문서에 요약 복사할 값 (docs/data_model.md 4절 ②).
+
+    update_case_state(..., extra_fields=이 값)으로 상태 변경과 같은 트랜잭션에서 저장한다.
+    """
+    if doc is None:
+        return {"discrepancy_grade": None, "callback_due_at": None}
+    return {"discrepancy_grade": doc["grade"], "callback_due_at": doc.get("due_at")}
+
+
+def record_callback(doc: dict, result: str, user: Optional[dict], now: dt.datetime, note: str = "") -> dict:
+    """재연락 시도를 기록한 새 문서를 돌려준다. 원본 doc은 바꾸지 않는다. (docs/state_rules.md 6절)
+
+    - 응급의만 기록한다.
+    - 중대 불일치이고 아직 재연락 전(pending)일 때만 기록할 수 있다.
+    - 모든 시도는 callback_attempts에 쌓인다 {result, note, by_uid, at}.
+    - no_answer(부재): 시도만 쌓이고 상태는 그대로(pending). 다시 연락해야 한다.
+    - reached(연락 완료)·revisit(재내원 예약): 재연락 완료(done). 케이스는 CALLBACK_DONE으로 넘긴다.
+    """
+    user = require_role("er", user=user)
+    _check_utc(now)
+    if doc.get("grade") != GRADE_MAJOR:
+        raise ValueError("재연락은 중대 불일치에서만 기록합니다.")
+    if doc.get("callback_status") != CALLBACK_PENDING:
+        raise ValueError("이미 재연락이 완료된 판정입니다.")
+    if result not in CALLBACK_RESULT:
+        raise ValueError(f"재연락 결과가 올바르지 않습니다: {result!r} (가능한 값: {', '.join(CALLBACK_RESULT)})")
+    note = _clean_text(note, "재연락 메모")
+
+    attempt = {"result": result, "note": note, "by_uid": user["uid"], "at": now}
+    new_doc = {**doc, "callback_attempts": [*doc.get("callback_attempts", []), attempt]}
+    if result in CALLBACK_DONE_RESULTS:
+        new_doc.update(
+            callback_status=CALLBACK_FINISHED,
+            callback_result=result,
+            resolved_by=user["uid"],
+            resolved_at=now,
+        )
+    return new_doc
+
+
+def record_review_memo(doc: dict, memo: str, user: Optional[dict], now: dt.datetime) -> dict:
+    """경미 불일치에 응급의 확인 메모를 남긴 새 문서. 케이스는 NEEDS_REVIEW → CLOSED로 넘긴다."""
+    user = require_role("er", user=user)
+    _check_utc(now)
+    if doc.get("grade") != GRADE_MINOR:
+        raise ValueError("확인 메모는 경미 불일치에서만 남깁니다.")
+    if doc.get("resolved_at") is not None:
+        raise ValueError("이미 확인이 끝난 판정입니다.")
+    memo = _clean_text(memo, "확인 메모")
+    if not memo:
+        raise ValueError("확인 메모를 작성해야 종료할 수 있습니다.")
+    return {**doc, "review_memo": memo, "resolved_by": user["uid"], "resolved_at": now}
+
+
+def is_overdue(doc: dict, now: dt.datetime) -> bool:
+    """재연락 기한이 지났는데 아직 재연락 전인지. (관리자 화면의 기한 초과 목록용)"""
+    _check_utc(now)
+    due = doc.get("due_at")
+    return doc.get("callback_status") == CALLBACK_PENDING and due is not None and due < now
+
+
+def _clean_text(text, label: str) -> str:
+    if text is None:
+        return ""
+    if not isinstance(text, str):
+        raise ValueError(f"{label}는 글자로 입력해야 합니다.")
+    text = text.strip()
+    if len(text) > REVIEW_MEMO_MAX:
+        raise ValueError(f"{label}는 {REVIEW_MEMO_MAX}자 이내로 입력하세요.")
+    return text
+
+
+def _check_utc(value) -> None:
+    if not isinstance(value, dt.datetime) or value.tzinfo is None:
+        raise ValueError("시각은 시간대 정보가 있는 datetime(UTC)이어야 합니다.")
