@@ -18,7 +18,7 @@ import re
 from typing import Callable, Iterable, Optional
 
 from core.auth import ROLES, require_role
-from core.image_io import load_image
+from core.image_io import check_chest_xray, load_image
 from core.storage import save_with_record
 from workflow.state import (
     CLOSED,
@@ -394,22 +394,46 @@ def _check_image_upload(case: Optional[dict], case_id: str) -> None:
         )
 
 
+# images 문서에 저장하는 DICOM 메타데이터 (core.image_io.load_image()의 meta 키와 같은 이름)
+DICOM_FIELDS = ("modality", "body_part", "view_position", "pixel_spacing", "photometric",
+                "sop_instance_uid", "transfer_syntax", "bits_stored")
+
+
+class DuplicateImageError(ValueError):
+    """같은 DICOM 영상(SOPInstanceUID)이 이미 등록됨. 메시지를 화면에 그대로 보여준다."""
+
+
+def _find_same_image(db, sop_instance_uid: Optional[str]) -> list[str]:
+    """같은 영상(SOPInstanceUID)이 등록된 케이스 번호 목록. 고유번호가 없는 파일은 검사하지 않는다."""
+    if not sop_instance_uid:
+        return []
+    snaps = db.collection(IMAGES).where("sop_instance_uid", "==", sop_instance_uid).stream()
+    return sorted({s.to_dict().get("case_id", "?") for s in snaps})
+
+
 def add_image(db, user: dict, case_id: str, data: bytes, filename: str,
               storage_root: Optional[str] = None) -> dict:
-    """영상 업로드(응급의). 읽을 수 있는 영상인지 먼저 확인하고 저장한다. images 문서를 돌려준다.
+    """영상 업로드(응급의). 읽을 수 있는 흉부 X-ray DICOM인지 먼저 확인하고 저장한다. images 문서를 돌려준다.
 
-    순서: 영상 검사 → 케이스 확인 → 파일 저장 → (트랜잭션) 케이스 재확인 + images 기록 + image_count +1
+    순서: 영상 검사(DICOM·흉부 X-ray·중복) → 케이스 확인 → 파일 저장
+          → (트랜잭션) 케이스 재확인 + images 기록(DICOM 메타데이터 포함) + image_count +1
+    같은 영상(SOPInstanceUID가 같음)이 이 케이스에 이미 있으면 DuplicateImageError.
+    다른 케이스에 있으면 막지는 않고 돌려주는 dict에 "warning"을 붙인다(DB에는 저장 안 함).
+    시연·실험에서 같은 샘플 영상을 여러 모의 케이스에 쓰기 때문이다. 화면은 이 경고를 보여준다.
     케이스가 없거나 예비 판독이 끝났으면 파일을 저장하기 전에 NotFoundError / TransitionError를 낸다.
     트랜잭션이 실패하면 save_with_record()가 파일을 지우고 StorageError를 낸다(원인은 __cause__).
     """
     require_role("er", user=user)
-    _, meta = load_image(data, filename)   # 읽을 수 없는 파일은 여기서 ImageFormatError
+    _, meta = load_image(data, filename)   # DICOM이 아니거나 읽을 수 없으면 여기서 ImageFormatError
+    check_chest_xray(meta)                 # 흉부 X-ray(CR·DX·RG, 흉부)가 아니면 ImageFormatError
     _check_image_upload(get_case(db, case_id), case_id)   # 파일 저장 전에 먼저 막는다 (PR #22 리뷰)
+    same = _find_same_image(db, meta.get("sop_instance_uid"))
+    if case_id in same:
+        raise DuplicateImageError("이 케이스에 이미 올린 영상입니다. 같은 DICOM 파일을 두 번 올릴 수 없습니다.")
 
     image_ref = db.collection(IMAGES).document()
     image_id = image_ref.id
-    ext = filename.rsplit(".", 1)[-1].lower()
-    path = f"originals/{case_id}/{image_id}.{ext}"
+    path = f"originals/{case_id}/{image_id}.dcm"
 
     def write_record(saved_path: str) -> dict:
         case_ref = _case_ref(db, case_id)
@@ -427,6 +451,7 @@ def add_image(db, user: dict, case_id: str, data: bytes, filename: str,
                 "format": meta["format"],
                 "width": meta["width"],
                 "height": meta["height"],
+                **{field: meta.get(field) for field in DICOM_FIELDS},
                 "uploaded_by": user["uid"],
                 "uploaded_at": now,
             }
@@ -436,7 +461,10 @@ def add_image(db, user: dict, case_id: str, data: bytes, filename: str,
 
         return run_in_transaction(db, work)
 
-    return save_with_record(data, path, write_record, root=storage_root)
+    doc = save_with_record(data, path, write_record, root=storage_root)
+    if same:
+        doc = {**doc, "warning": f"같은 영상이 다른 케이스({', '.join(same)})에도 있습니다. 환자가 맞는지 확인하세요."}
+    return doc
 
 
 # extra_fields로 바꾸면 안 되는 필드. 각각 전용 함수(add_image, assign_radiologist)나 생성 시에만 바뀐다.

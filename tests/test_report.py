@@ -1,12 +1,10 @@
 """케이스 요약 리포트 테스트. 기준: 안내문 2쪽(메모·리포트·이력), 9쪽(저장·재현)"""
 import datetime as dt
-import io
 
-import numpy as np
 import pytest
-from PIL import Image
 
 from core import cases as C
+from tests.dicom_helpers import dicom_bytes
 from tests.fake_firestore import FakeFirestore
 from workflow import actions as A
 from workflow import report as R
@@ -18,10 +16,9 @@ ADMIN = {"uid": "adm1", "role": "admin", "name": "관리자"}
 NO_PROCESSING = lambda db, case, images: []          # noqa: E731  처리 이력 없음
 
 
-def png_bytes():
-    buf = io.BytesIO()
-    Image.fromarray(np.zeros((8, 10), dtype=np.uint8)).save(buf, format="PNG")
-    return buf.getvalue()
+def dicom_image():
+    """흉부 X-ray 가짜 DICOM (CR · CHEST · PA). 이 프로젝트는 DICOM만 받는다."""
+    return dicom_bytes(shape=(8, 10))
 
 
 @pytest.fixture
@@ -30,7 +27,7 @@ def db(tmp_path):
     for u in (ER, RAD, ADMIN):
         d.put(f"users/{u['uid']}", {"name": u["name"], "role": u["role"]})
     case = C.create_case(d, ER, "MOCK-9001", C.now_utc() - dt.timedelta(hours=1), "흉통")
-    C.add_image(d, ER, case["case_id"], png_bytes(), "chest.png", storage_root=tmp_path)
+    C.add_image(d, ER, case["case_id"], dicom_image(), "chest.dcm", storage_root=tmp_path)
     return d
 
 
@@ -48,7 +45,7 @@ def test_report_collects_whole_story(db):
     r = R.load_case_report(db, "C-0001", processing_loader=NO_PROCESSING)
 
     assert (r["case_id"], r["patient_id"], r["state"], r["radiologist"]) == ("C-0001", "MOCK-9001", "재연락 완료", "판독의1")
-    assert r["images"][0]["filename"] == "chest.png" and r["images"][0]["size"] == "10×8"
+    assert r["images"][0]["filename"] == "chest.dcm" and r["images"][0]["size"] == "10×8"
     assert (r["prelim"]["text"], r["prelim"]["memo"], r["prelim"]["author"]) == ("없음", "이상 없어 보임", "응급의1")
     assert (r["final"]["text"], r["final"]["author"]) == ("있음 · 좌 · 작음", "판독의1")
     j = r["judgement"]

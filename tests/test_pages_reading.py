@@ -4,15 +4,14 @@
 안내문 9쪽 "화면과 권한에 대한 시나리오 검증"용.
 """
 import datetime as dt
-import io
 
 import numpy as np
 import pytest
-from PIL import Image
 from streamlit.testing.v1 import AppTest
 
 import core.db
 from core import cases as C
+from tests.dicom_helpers import dicom_bytes
 from tests.fake_firestore import FakeFirestore
 from workflow import state as S
 
@@ -29,10 +28,8 @@ def db(monkeypatch, tmp_path):
     d = FakeFirestore()
     for u in (ER, RAD, ADMIN):
         d.put(f"users/{u['uid']}", {"name": u["name"], "role": u["role"]})
-    buf = io.BytesIO()
-    Image.fromarray(np.full((16, 20), 90, dtype=np.uint8)).save(buf, format="PNG")
     case = C.create_case(d, ER, "MOCK-9001", C.now_utc() - dt.timedelta(hours=1), "흉통")
-    C.add_image(d, ER, case["case_id"], buf.getvalue(), "chest.png", storage_root=tmp_path)
+    C.add_image(d, ER, case["case_id"], dicom_bytes(np.full((16, 20), 90)), "chest.dcm", storage_root=tmp_path)
     monkeypatch.setattr(core.db, "get_db", lambda: d)
     d.storage_root = str(tmp_path)
     return d
