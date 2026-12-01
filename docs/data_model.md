@@ -1,0 +1,158 @@
+# 데이터 구조 (Firestore)
+
+- 담당: 채민 (`core/db.py`, `cases`·`images`·`counters`)
+- 상태: 초안. 예찬 `docs/state_rules.md`(PR #7)의 제안 항목과 함께 팀 회의에서 확정
+- 다른 컬렉션(`readings`, `discrepancies`, `processing`)의 세부 필드는 각 담당자가 정한다. 이 문서는 **공통 규칙과 케이스·영상 구조**를 정한다.
+
+---
+
+## 1. 공통 규칙
+
+| 규칙 | 내용 |
+| --- | --- |
+| 필드 이름 | snake_case (`patient_id`, `created_at`) |
+| 시간 | 모두 **UTC**로 저장, 화면에 보여줄 때만 한국 시간으로 변환 |
+| 케이스 ID | `C-0001` 형식, 카운터로 발급 (3절) |
+| 환자 ID | `MOCK-0001` 형식의 모의 ID만 사용. 실제 환자 정보(이름·주민번호 등)는 저장하지 않음 |
+| 연결 | 케이스에 딸린 문서는 모두 **`case_id` 필드**를 가진다 |
+| 작성자 기록 | 새 문서에는 `created_by`(Firebase UID)와 `created_at`을 넣는다 |
+| 사용자 | `users/{uid}`의 문서 ID = Firebase Authentication UID |
+| 권한 | Firestore 규칙이 아니라 파이썬 코드(`core/auth.py`의 `require_role`)에서 검사. 관리자 SDK는 규칙을 우회하기 때문 |
+
+---
+
+## 2. 컬렉션 한눈에 보기
+
+```
+users/{uid}                         채민  역할 정보
+cases/{case_id}                     채민  케이스
+  └ history/{자동ID}                 예찬  상태 변경 이력 [제안: PR #7]
+images/{image_id}                   채민  영상 파일 정보 (파일은 서버 디스크)
+processing/{processing_id}          주연  강조 보기 처리 이력
+readings/{reading_id}               예찬  예비·최종 소견
+discrepancies/{discrepancy_id}      예찬  불일치 판정 결과
+counters/cases                      채민  케이스 번호 카운터
+```
+
+---
+
+## 3. 컬렉션별 필드
+
+### `users/{uid}`
+
+| 필드 | 타입 | 예시 | 설명 |
+| --- | --- | --- | --- |
+| `name` | string | 응급의1 | 화면에 보이는 이름 |
+| `role` | string | `er` | `er` / `radiologist` / `admin` |
+
+### `cases/{case_id}`
+
+| 필드 | 타입 | 예시 | 쓰는 사람 | 설명 |
+| --- | --- | --- | --- | --- |
+| `case_id` | string | `C-0001` | 채민 | 문서 ID와 같은 값 |
+| `patient_id` | string | `MOCK-0001` | 채민 | 모의 환자 ID |
+| `visit_at` | timestamp | 2026-11-23T18:10Z | 채민 | 내원 일시 |
+| `chief_complaint` | string | 흉통 | 채민 | 주증상 짧은 메모 |
+| `state` | string | `RECEIVED` | 채민(생성), 예찬(변경) | `workflow/state.py`의 상태 값 |
+| `image_count` | number | 2 | 채민 | 등록된 영상 수. 영상 저장과 **같은 트랜잭션**에서 +1. 예비 판독 완료 조건(영상 1장 이상)에 사용 (PR #14 리뷰) |
+| `assigned_radiologist_uid` | string \| null | `y2ba31…` | 채민(관리자 배정) | 담당 판독의 [제안: PR #7] |
+| `discrepancy_grade` | string \| null | `major` | 예찬 | `discrepancies`의 최신 등급 **요약 복사** (4절) |
+| `callback_due_at` | timestamp \| null | 판정 + 24시간 | 예찬 | 재연락 기한 [제안: PR #7] |
+| `created_by` | string | UID | 채민 | 등록한 응급의 |
+| `created_at` | timestamp | | 채민 | |
+| `updated_at` | timestamp | | 바꾸는 사람 모두 | 문서를 고칠 때마다 갱신 |
+
+### `cases/{case_id}/history/{자동ID}` [제안: PR #7]
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `from_state` | string \| null | 이전 상태 (처음 등록이면 null) |
+| `to_state` | string | 다음 상태 |
+| `by_uid` | string \| null | 실행한 사람 UID. 시스템 전환(불일치 판정 결과)이면 **null**, 화면에는 "시스템"으로 표시 (PR #21 리뷰에서 확정) |
+| `at` | timestamp | |
+| `reason` | string | 예: "중대 불일치 판정" |
+
+### `images/{image_id}`
+
+| 필드 | 타입 | 예시 | 설명 |
+| --- | --- | --- | --- |
+| `image_id` | string | 자동 ID | 문서 ID와 같은 값 |
+| `case_id` | string | `C-0001` | 연결된 케이스 |
+| `path` | string | `originals/C-0001/{image_id}.dcm` | 서버 저장소 기준 상대 경로 (`core/storage.py`) |
+| `filename` | string | `sample_01.dcm` | 업로드한 원래 파일 이름 |
+| `format` | string | `dicom` | `dicom` / `png` / `jpeg` |
+| `width`, `height` | number | 1024 | 픽셀 크기 |
+| `uploaded_by` | string | UID | |
+| `uploaded_at` | timestamp | | |
+
+> 영상 파일 자체는 Firestore가 아니라 **서버 디스크**(`storage_root`)에 저장한다. Firebase Storage는 무료 요금제에서 쓰기 어려워 사용하지 않는다. 저장 순서는 "파일 저장 → DB 기록, DB 실패 시 파일 삭제"(`save_with_record`).
+
+### `counters/cases`
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `last_number` | number | 마지막으로 발급한 케이스 번호 |
+
+### `processing`, `readings`, `discrepancies`
+
+세부 필드는 담당자가 정해서 이 문서에 추가한다. 공통으로 꼭 넣을 필드:
+
+| 필드 | 이유 |
+| --- | --- |
+| `case_id` | 케이스와 연결 |
+| `image_id` | `processing`만 해당. 어떤 영상을 처리했는지 |
+| `created_by`, `created_at` | 누가·언제 |
+
+---
+
+## 4. 결정 사항
+
+### ① 케이스 번호: 카운터 방식
+
+- 등록할 때 **트랜잭션** 안에서 `counters/cases.last_number`를 읽고 1 올린 뒤, 그 번호로 `C-0001` 형식의 ID를 만들어 케이스를 저장한다.
+- 두 사람이 동시에 등록해도 번호가 겹치지 않는다.
+- 자동 ID(`aB3xK9…`)보다 화면·시연·보고서에서 읽기 쉽다.
+
+### ② 불일치 등급을 케이스에 복사
+
+- 원본은 `discrepancies`에 있고, `cases.discrepancy_grade`는 **목록 표시와 필터용 요약**이다.
+- 예찬이 판정 결과를 저장할 때 같은 트랜잭션에서 이 필드도 갱신한다. 재비교로 등급이 바뀌면 다시 갱신한다.
+
+### ③ 검색: 최근 케이스를 불러와 파이썬으로 거르기
+
+- `created_at` 기준으로 최근 케이스(예: 200개)를 불러온 뒤, 아래 조건을 파이썬으로 거른다.
+  - 환자 ID (부분 일치)
+  - 상태
+  - 불일치 등급
+  - 내원 날짜 범위
+- 시연용 케이스는 수십 개라 충분하고, 조건 조합마다 Firestore 색인을 만들 필요가 없다.
+- 한계와 확장: 케이스가 많아지면 Firestore 쿼리 + 복합 색인 방식으로 바꾼다. (보고서에 기록)
+
+### ④ 상태 변경: 화면이 보던 상태와 비교 (PR #14 리뷰)
+
+- 상태는 DB 함수 하나로만 바꾼다 (`core/cases.py`, PR #22):
+
+  ```python
+  update_case_state(db, case_id, expected_state, new_state, by_uid, reason,
+                    check=None, extra_fields=None)
+  ```
+
+  | 인자 | 뜻 |
+  | --- | --- |
+  | `expected_state` | 화면이 보고 있던 상태. DB 상태와 다르면 `ConflictError` |
+  | `by_uid` | 실행한 사람 UID. 시스템 전환이면 `None` |
+  | `check` | 트랜잭션 안에서 **방금 읽은** 케이스로 규칙을 검사하는 함수. 막으면 이유 문구 → `TransitionError`. **사람이 하는 변경(`by_uid` 있음)은 필수**, 빠뜨리면 `ValueError`. 충돌 시 여러 번 불릴 수 있으니 DB 쓰기·알림 없이 판단만 할 것. 예: `check=lambda case: check_transition(case, new_state, user, payload)` |
+  | `extra_fields` | 상태와 함께 바꿀 필드. 예: 판정 결과 `{"discrepancy_grade": "major", "callback_due_at": ...}` (`state`, `case_id`, `created_by`, `created_at`, `image_count`, `assigned_radiologist_uid`는 바꿀 수 없음) |
+
+- 트랜잭션 안에서 케이스를 다시 읽는다.
+- DB의 현재 상태가 `expected_state`(화면이 보고 있던 상태)와 다르면 "이미 처리됐거나 다른 사용자가 상태를 바꿨습니다. 새로고침해 주세요"로 거절한다.
+- 버튼 두 번 클릭, 두 사람이 동시에 처리하는 경우, 시스템이 바로 다음 상태로 넘긴 경우를 모두 같은 방식으로 막는다.
+- 상태 변경과 `history` 기록은 같은 트랜잭션에서 저장한다.
+
+---
+
+## 5. 팀 확인이 필요한 것
+
+1. `assigned_radiologist_uid`, `callback_due_at`, `history` 하위 컬렉션: PR #7 제안과 함께 회의에서 확정
+2. ~~시스템 전환의 `by_uid` 값~~ → **null로 확정** (PR #21 리뷰)
+3. `processing`·`readings`·`discrepancies` 세부 필드: 주연·예찬이 2주차 구현 전에 이 문서에 추가
