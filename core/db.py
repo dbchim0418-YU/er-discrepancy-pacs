@@ -30,4 +30,4 @@ def get_db():
 def is_db_ready() -> bool:
     return get_db() is not None
 
-# TODO(채민): 공통 읽기·쓰기 함수 (create_case, get_case, list_cases, add_image_record 등)
+# 케이스·영상 읽기·쓰기 함수는 core/cases.py에 있다 (docs/data_model.md)
