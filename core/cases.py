@@ -183,10 +183,14 @@ def filter_cases(
 # DB 함수
 # ======================================================================
 
-def _run_in_transaction(db, fn: Callable):
-    """fn(transaction)을 Firestore 트랜잭션으로 실행한다. 충돌하면 Firestore가 자동으로 다시 시도한다.
+def run_in_transaction(db, fn: Callable):
+    """fn(transaction)을 Firestore 트랜잭션으로 실행하고 fn의 반환값을 돌려준다.
 
-    가짜 DB(테스트)는 run_in_transaction()을 직접 제공한다.
+    다른 모듈(예: workflow/actions.py의 재연락 저장)도 이 함수를 쓴다.
+    - 충돌하면 Firestore가 fn을 처음부터 다시 실행한다. 그래서 fn 안에서는
+      tx로 읽고(get(transaction=tx)) tx로 쓰기만 하고, 알림·파일 저장 같은 부작용은 넣지 않는다.
+    - Firestore 규칙: 트랜잭션 안에서는 읽기를 모두 끝낸 뒤에 쓴다.
+    - 가짜 DB(테스트)는 run_in_transaction()을 직접 제공한다.
     """
     runner = getattr(db, "run_in_transaction", None)
     if runner is not None:
@@ -194,6 +198,10 @@ def _run_in_transaction(db, fn: Callable):
     from google.cloud import firestore
 
     return firestore.transactional(fn)(db.transaction())
+
+
+# 예전 이름. PR #31(workflow/actions.py)이 이 이름으로 쓰고 있어 당분간 남겨 둔다.
+_run_in_transaction = run_in_transaction
 
 
 def _increment(n: int):
@@ -226,7 +234,7 @@ def create_case(db, user: dict, patient_id: str, visit_at: dt.datetime, chief_co
                build_history_doc(None, RECEIVED, user["uid"], now, "케이스 등록"))
         return doc
 
-    return _run_in_transaction(db, work)
+    return run_in_transaction(db, work)
 
 
 def get_case(db, case_id: str) -> dict:
@@ -324,7 +332,7 @@ def add_image(db, user: dict, case_id: str, data: bytes, filename: str,
             tx.update(case_ref, {"image_count": _increment(1), "updated_at": now})
             return doc
 
-        return _run_in_transaction(db, work)
+        return run_in_transaction(db, work)
 
     return save_with_record(data, path, write_record, root=storage_root)
 
@@ -385,7 +393,7 @@ def update_case_state(
                build_history_doc(expected_state, new_state, by_uid, now, reason))
         return {**case, **changes}
 
-    return _run_in_transaction(db, work)
+    return run_in_transaction(db, work)
 
 
 def user_names(db) -> dict:
@@ -422,7 +430,7 @@ def assign_radiologist(db, admin: dict, case_id: str, radiologist_uid: str) -> d
         tx.update(case_ref, changes)
         return {**case, **changes}
 
-    return _run_in_transaction(db, work)
+    return run_in_transaction(db, work)
 
 
 # 역할·등급 값이 다른 파일과 어긋나지 않았는지 불러올 때 확인

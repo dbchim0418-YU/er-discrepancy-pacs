@@ -264,6 +264,12 @@ def test_extra_fields_cannot_overwrite_protected_fields(db, field):
         C.update_case_state(db, "C-0001", "RECEIVED", "PRELIM_DONE", "er1", "x", check=OK, extra_fields={field: "x"})
 
 
+def test_run_in_transaction_is_public_and_old_name_still_works(db):
+    """다른 모듈이 쓰는 공개 함수. 예전 이름(_run_in_transaction)도 같은 함수 (PR #31 호환)."""
+    assert C._run_in_transaction is C.run_in_transaction
+    assert C.run_in_transaction(db, lambda tx: "ok") == "ok"
+
+
 def test_human_change_without_check_is_rejected(db):
     """PR #22 리뷰: 사람이 하는 변경에서 check를 빠뜨리면 규칙 검사 없이 넘어가므로 막는다."""
     C.create_case(db, ER, "MOCK-0001", VISIT)
