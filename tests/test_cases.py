@@ -307,3 +307,55 @@ def test_cannot_reassign_after_reading_started(db):
     db.put("cases/C-0001", {"case_id": "C-0001", "state": "FINAL_IN_PROGRESS"})
     with pytest.raises(C.TransitionError, match="판독 시작 전"):
         C.assign_radiologist(db, ADMIN, "C-0001", "rad1")
+
+
+# ----- 홈 화면 할 일 요약 -----
+
+def test_home_summary_by_role():
+    now = VISIT + dt.timedelta(days=2)
+    rows = [
+        {"state": "RECEIVED", "created_by": "er1", "assigned_radiologist_uid": None},
+        {"state": "RECEIVED", "created_by": "er2", "assigned_radiologist_uid": "rad1"},
+        {"state": "PRELIM_DONE", "created_by": "er1", "assigned_radiologist_uid": "rad1"},
+        {"state": "FINAL_IN_PROGRESS", "assigned_radiologist_uid": "rad1"},
+        {"state": "NEEDS_CALLBACK", "assigned_radiologist_uid": "rad1", "discrepancy_grade": "major",
+         "callback_due_at": now - dt.timedelta(hours=1)},
+        {"state": "NEEDS_CALLBACK", "assigned_radiologist_uid": "rad2", "discrepancy_grade": "major",
+         "callback_due_at": now + dt.timedelta(hours=5)},
+    ]
+    values = lambda user: [m["value"] for m in C.home_summary(rows, user, now)]
+    assert values(ER) == [1, 2, 1]
+    assert values(RAD) == [1, 1, 1]
+    assert values(ADMIN) == [1, 2, 1]
+    assert all(len(C.home_summary([], u, now)) == 3 for u in (ER, RAD, ADMIN))
+
+
+# ----- 홈 '처리할 케이스' 표 -----
+
+def test_callback_due_text():
+    now = VISIT + dt.timedelta(days=1)
+    case = {"state": "NEEDS_CALLBACK", "callback_due_at": now + dt.timedelta(hours=19, minutes=30)}
+    assert C.callback_due_text(case, now) == ("남은 시간 19시간", False)
+    case["callback_due_at"] = now - dt.timedelta(hours=2, minutes=10)
+    assert C.callback_due_text(case, now) == ("2시간 초과", True)
+    case["callback_due_at"] = now - dt.timedelta(minutes=5)   # 1시간 미만은 분 단위
+    assert C.callback_due_text(case, now) == ("5분 초과", True)
+    case["callback_due_at"] = now + dt.timedelta(minutes=40)
+    assert C.callback_due_text(case, now) == ("남은 시간 40분", False)
+    assert C.callback_due_text({"state": "CALLBACK_DONE", "callback_due_at": now}, now) == ("-", False)
+    assert C.callback_due_text({"state": "NEEDS_CALLBACK", "callback_due_at": None}, now) == ("-", False)
+
+
+def test_home_rows_hides_closed_and_filters_by_role():
+    now = VISIT + dt.timedelta(days=1)
+    rows = [
+        {"case_id": f"C-000{i}", "patient_id": f"MOCK-000{i}", "visit_at": VISIT, "state": state,
+         "created_at": VISIT + dt.timedelta(minutes=i), "assigned_radiologist_uid": rad}
+        for i, (state, rad) in enumerate([("RECEIVED", None), ("FINAL_IN_PROGRESS", "rad1"),
+                                          ("CLOSED", "rad1"), ("PRELIM_DONE", "rad2")], start=1)
+    ]
+    ids = lambda user: [r["case_id"] for r in C.home_rows(rows, user, now)]  # noqa: E731
+    assert ids(ER) == ["C-0004", "C-0002", "C-0001"]          # 최근 순, 종료(C-0003) 제외
+    assert ids(ADMIN) == ["C-0004", "C-0002", "C-0001"]
+    assert ids(RAD) == ["C-0002"]                             # 판독의는 내 배정 케이스만
+    assert len(C.home_rows(rows, ER, now, limit=2)) == 2
