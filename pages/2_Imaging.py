@@ -8,6 +8,7 @@
 - 표시: core.viewer.show_image(원본, compare=결과, roi=ROI)
 - 통계: imaging.roi.compare_roi()        → ROI 안 전·후·차이
 - 이력: imaging.history.save_processing() / get_processing_history()
+- AI: imaging.ai.predict_pneumothorax()  → 원본 영상의 기흉 점수(보조 판정, 분류 task)
 세션 키 접두어: proc_, roi_
 """
 import pandas as pd
@@ -19,6 +20,7 @@ from core.db import get_db
 from core.image_io import SUPPORTED_FORMATS, ImageFormatError, load_image, to_png_bytes
 from core.storage import StorageError, read_file
 from core.viewer import show_image
+from imaging import ai as AI
 from imaging import history as H
 from imaging.algorithms import ALGORITHMS, MAX_STEPS, PARAM_SPECS, PRESETS, describe_steps, run_steps
 from imaging.roi import compare_roi, validate_roi
@@ -51,6 +53,11 @@ st.caption("교육용 프로토타입 · 모의 케이스만 사용 · 실제 �
 @st.cache_data(show_spinner=False, max_entries=4)
 def load_cached(data: bytes, name: str):
     return load_image(data, name)
+
+
+@st.cache_data(show_spinner="AI 판정 중… (처음 한 번은 모델을 불러오느라 몇 초 걸립니다)", max_entries=16)
+def ai_cached(image):
+    return AI.predict_pneumothorax(image)
 
 
 @st.cache_data(show_spinner="처리 중…", max_entries=8)
@@ -273,6 +280,33 @@ if meta.get("window"):
     low, high = meta["window"]
     info.append(f"표시 범위(window) {low:g}~{high:g}")
 st.caption(" · ".join(s for s in info if s))
+
+
+def ai_section(image) -> None:
+    """AI 기흉 판정(보조). 강조 보기 결과가 아니라 '원본' 영상에 대해 한 번 판정한다."""
+    with st.container(border=True):
+        st.markdown("**AI 기흉 판정 (보조)** · 원본 영상 기준")
+        try:
+            r = ai_cached(image)
+        except AI.AIUnavailable as exc:
+            st.info(f"{exc} 영상 처리 기능은 그대로 쓸 수 있습니다.")
+            return
+        a, b = st.columns([1, 2.4])
+        a.metric("기흉 점수", f"{r['score']:.3f}", help="0~1, 클수록 기흉 쪽. 확률이 아니라 모델 점수입니다.")
+        with b:
+            if r["flag"]:
+                st.markdown(
+                    f'<span style="color:#B42318;font-weight:600">기흉 의심 — 다시 확인하세요</span> '
+                    f'(점수 {r["score"]:.3f} ≥ 기준 {r["threshold"]})', unsafe_allow_html=True)
+            else:
+                st.markdown(f"기흉 의심 낮음 (점수 {r['score']:.3f} < 기준 {r['threshold']})")
+            st.caption(
+                f"{AI.MODEL_NAME} · 출처 {AI.MODEL_SOURCE}. 진단이 아니라 놓친 소견을 다시 보게 하는 보조 경고입니다. "
+                "정상을 의심으로 보거나 기흉을 놓칠 수 있고, 위치는 알려주지 않습니다."
+            )
+
+
+ai_section(image)
 
 controls, viewer = st.columns([1, 2.6], gap="large")
 
