@@ -1,3 +1,4 @@
+import cv2
 import numpy as np
 import pytest
 
@@ -111,6 +112,41 @@ def test_sobel_on_flat_image_is_all_zero():
     assert out.max() == 0
 
 
+def _faint_line_with_marker() -> np.ndarray:
+    """밝기 100 배경에 대비 10짜리 희미한 세로선(흉막선 흉내) + 밝은 사각형(L/R 마커 흉내). PR #16 리뷰 실험."""
+    img = np.full((200, 200), 100, dtype=np.uint8)
+    img[:, 100] = 110
+    img[10:30, 10:30] = 255
+    return img
+
+
+def test_sobel_faint_line_survives_bright_marker():
+    # 최댓값 기준(버전 1)이면 마커가 255를 차지해 선이 거의 안 보인다
+    old = process(_faint_line_with_marker(), {"algorithm": "sobel", "clip_percent": 100})
+    new = process(_faint_line_with_marker(), {"algorithm": "sobel"})   # 기본 99%
+    line_old, line_new = old[50:190, 99].mean(), new[50:190, 99].mean()
+    assert line_old < 40          # 예찬 실험과 같은 현상 (255 → 16 수준)
+    assert line_new > 200         # 상위 99% 기준이면 선이 다시 밝게 보인다
+    assert new[10:30, 9].min() == 255   # 마커 경계는 255로 잘려도 그대로 보인다
+
+
+def test_sobel_clip_percent_100_is_old_max_scaling():
+    img = _low_contrast_image()
+    out = process(img, {"algorithm": "sobel", "clip_percent": 100})
+    gx = cv2.Sobel(img, cv2.CV_64F, 1, 0, ksize=3)
+    gy = cv2.Sobel(img, cv2.CV_64F, 0, 1, ksize=3)
+    mag = np.hypot(gx, gy)
+    assert np.array_equal(out, np.round(mag / mag.max() * 255).astype(np.uint8))
+
+
+def test_sobel_tiny_edge_falls_back_to_max():
+    # 경계 픽셀이 1%보다 적으면 99% 값이 0 → 최댓값 기준으로 대신해 점이 사라지지 않는다
+    img = np.full((64, 64), 100, dtype=np.uint8)
+    img[32, 32] = 200
+    out = process(img, {"algorithm": "sobel"})
+    assert out.max() == 255 and out[:20, :20].max() == 0
+
+
 # ----- normalize_params (리뷰 #9) -----
 
 def test_normalize_fills_defaults():
@@ -158,6 +194,8 @@ def test_normalized_params_reproduce_same_result():
         ({"algorithm": "sobel", "ksize": 4}, "홀수"),
         ({"algorithm": "sobel", "ksize": 9}, "범위"),
         ({"algorithm": "sobel", "sigma": 1.0}, "없는 파라미터"),
+        ({"algorithm": "sobel", "clip_percent": 89}, "범위"),
+        ({"algorithm": "sobel", "clip_percent": 100.5}, "범위"),
     ],
 )
 def test_bad_params_are_rejected(params, message):
