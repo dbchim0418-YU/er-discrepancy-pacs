@@ -1,3 +1,4 @@
+--extra-index-url https://download.pytorch.org/whl/cpu
 # Python 3.12 (팀원 모두, JCloud Ubuntu 24.04도 3.12)
 # 버전 고정: 바꾸려면 PR로 올리고, 머지 후 팀원 모두 pip install -r requirements.txt 다시 실행 후 pytest 확인
 streamlit==1.67.0
@@ -10,3 +11,9 @@ plotly==7.1.0
 pandas==3.1.1
 requests==2.34.2
 pytest==9.2.0
+# AI 기흉 분류 (#51). 맨 위 주소 덕분에 GPU용(수 GB) 대신 CPU용 PyTorch를 받는다
+# 가중치(약 94MB)는 처음 실행할 때 ~/.torchxrayvision/에 받아진다 (서버는 미리 받아 둠)
+torch==2.15.0
+torchvision==0.29.2
+torchxrayvision==1.5.7
+scikit-image==0.26.0
