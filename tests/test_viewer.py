@@ -47,3 +47,29 @@ def test_figure_draws_one_rect_when_roi_given():
 def test_figure_has_no_rect_without_roi():
     img = np.zeros((50, 60), dtype=np.uint8)
     assert len(_figure(img, "").layout.shapes) == 0
+
+
+# --- 전송량 줄이기: PNG로 보내기 ---
+
+def test_figure_sends_png_not_number_array():
+    img = np.zeros((50, 60), dtype=np.uint8)
+    trace = _figure(img, "").data[0]
+    assert trace.type == "image"
+    assert trace.source.startswith("data:image/png;base64,")   # 무손실 PNG (JPEG 아님)
+
+
+def test_png_is_smaller_than_number_array():
+    """매끈한 영상(실제 X-ray처럼)은 PNG가 숫자 배열보다 훨씬 작다."""
+    import plotly.express as px
+    y, x = np.mgrid[0:512, 0:512]
+    img = ((x + y) // 4 % 256).astype(np.uint8)
+    as_array = len(px.imshow(img, zmin=0, zmax=255).to_json())
+    as_png = len(_figure(img, "").to_json())
+    assert as_png < as_array / 2
+
+
+def test_roi_still_lines_up_with_png_pixels():
+    """PNG로 바꿔도 픽셀 i의 중심이 좌표 i라서 ROI 사각형 위치는 그대로다."""
+    img = np.zeros((50, 60), dtype=np.uint8)
+    trace = _figure(img, "", {"x": 1, "y": 2, "w": 3, "h": 4}).data[0]
+    assert trace.x0 in (None, 0) and trace.dx in (None, 1)
