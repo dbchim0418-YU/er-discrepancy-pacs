@@ -1,21 +1,28 @@
 """흉막선 강조 보기, ROI 분석, 원본/결과 비교. 주인: 주연
 
-흐름: 영상 올리기 → 처리 단계(1~3개) 고르기 → 원본·결과 비교 + ROI 통계·히스토그램
+흐름: 영상 고르기(케이스 영상 또는 파일) → 처리 단계(1~3개) 고르기 → 원본·결과 비교 + ROI 통계·히스토그램
+      → (케이스 영상이면) 처리 이력 저장
+- 케이스 영상: core.cases.list_cases()/list_images() → core.storage.read_file()
 - 영상 읽기: core.image_io.load_image()  → 흑백 uint8 배열
 - 처리: imaging.algorithms.run_steps()   → 단계를 순서대로 적용, 실제 적용 값 목록도 돌려줌
 - 표시: core.viewer.show_image(원본, compare=결과, roi=ROI)
 - 통계: imaging.roi.compare_roi()        → ROI 안 전·후·차이
-케이스 영상 불러오기와 처리 이력 저장은 케이스 DB(#22)가 머지된 뒤 다음 PR에서 붙인다.
+- 이력: imaging.history.save_processing() / get_processing_history()
 세션 키 접두어: proc_, roi_
 """
 import pandas as pd
 import streamlit as st
 
+from core import cases as C
 from core.auth import require_login
-from core.image_io import SUPPORTED_FORMATS, ImageFormatError, load_image
+from core.db import get_db
+from core.image_io import SUPPORTED_FORMATS, ImageFormatError, load_image, to_png_bytes
+from core.storage import StorageError, read_file
 from core.viewer import show_image
+from imaging import history as H
 from imaging.algorithms import ALGORITHMS, MAX_STEPS, PARAM_SPECS, PRESETS, describe_steps, run_steps
 from imaging.roi import compare_roi, validate_roi
+from workflow.state import STATE_LABELS
 
 ALGO_LABELS = {
     "clahe": "CLAHE · 대비 올리기",
@@ -83,9 +90,9 @@ def param_input(i: int, algorithm: str, name: str, spec: tuple):
 
 def steps_input() -> list[dict]:
     st.markdown("**처리 단계**")
-    p1, p2 = st.columns(2)
-    for col, name in zip((p1, p2), PRESETS):
-        col.button(name, key=f"proc_preset_{name}", on_click=apply_preset, args=(name,), width="stretch")
+    # 좁은 화면에서 버튼 글자가 "흉…"처럼 잘려서 한 줄에 하나씩 둔다
+    for name in PRESETS:
+        st.button(name, key=f"proc_preset_{name}", on_click=apply_preset, args=(name,), width="stretch")
 
     st.session_state.setdefault("proc_n_steps", 1)
     n = st.segmented_control("단계 수", list(range(1, MAX_STEPS + 1)), key="proc_n_steps") or 1
@@ -126,8 +133,9 @@ def roi_input(shape: tuple[int, int]):
 
 # ----- 결과 표시 -----
 
-def show_roi_stats(original, result, roi: dict, title: str) -> None:
-    c = compare_roi(original, result, roi)
+def show_roi_stats(c: dict, title: str) -> None:
+    """compare_roi() 결과를 표와 히스토그램으로 보여준다."""
+    roi = c["roi"]
     table = pd.DataFrame(
         {
             "원본": [c["before"][k] for k, _ in STAT_ROWS],
@@ -145,20 +153,117 @@ def show_roi_stats(original, result, roi: dict, title: str) -> None:
     st.line_chart(hist, height=220)
 
 
+# ----- 영상 고르기 -----
+
+@st.cache_data(ttl=60, show_spinner=False)
+def user_names_cached() -> dict:
+    return C.user_names(get_db())
+
+
+def pick_case_image(db):
+    """케이스 → 영상 고르기. (case_id, images 문서) 또는 None.
+
+    주소에 ?case=C-0001 이 있으면 그 케이스를 먼저 골라 둔다(판독 화면에서 넘어올 때 쓸 수 있게).
+    """
+    cases = [c for c in C.list_cases(db) if c.get("image_count", 0) > 0]
+    if not cases:
+        st.info("영상이 등록된 케이스가 없습니다. 케이스 화면에서 먼저 영상을 올리세요.")
+        return None
+    labels = {c["case_id"]: f"{c['case_id']} · {c['patient_id']} · {STATE_LABELS.get(c['state'], c['state'])}"
+              for c in cases}
+    wanted = st.query_params.get("case")
+    if wanted in labels and "proc_case" not in st.session_state:
+        st.session_state["proc_case"] = wanted
+
+    a, b = st.columns(2)
+    case_id = a.selectbox("케이스 (영상이 있는 최근 케이스)", list(labels), format_func=labels.get, key="proc_case")
+    images = C.list_images(db, case_id)
+    if not images:
+        b.info("이 케이스에는 영상이 없습니다.")
+        return None
+    names = {i["image_id"]: f"{i['filename']} ({i['width']}×{i['height']})" for i in images}
+    image_id = b.selectbox("영상", list(names), format_func=names.get, key=f"proc_image_{case_id}")
+    return case_id, next(i for i in images if i["image_id"] == image_id)
+
+
+# ----- 처리 이력 -----
+
+def change_text(before, after) -> str:
+    if before is None or after is None:
+        return "-"
+    if before == 0:
+        return "-"   # 균일한 영역은 원본 std가 0이라 변화율을 계산할 수 없다 (PR #11 리뷰)
+    return f"{(after - before) / before * 100:+.0f}%"
+
+
+def history_section(db, case_id: str, image_doc: dict, image, result, applied, roi, compare, window) -> None:
+    st.markdown("**처리 이력** · 이 영상에 저장된 강조 보기 설정")
+    if st.button("이 설정으로 처리 이력 저장", key="proc_save", type="primary"):
+        try:
+            rec = H.save_processing(
+                db, user, case_id=case_id, image_id=image_doc["image_id"], steps=applied, roi=roi,
+                compare=compare, image_shape=image.shape, window=window, result_png=to_png_bytes(result),
+            )
+        except (H.ProcessingError, PermissionError, StorageError) as exc:
+            st.error(str(exc))
+        else:
+            if rec["duplicate"]:
+                st.info("방금 같은 설정으로 저장한 기록이 있어 새로 만들지 않았습니다.")
+            else:
+                st.success("처리 이력을 저장했습니다. 케이스 리포트에도 표시됩니다.")
+
+    rows = H.get_processing_history(db, image_doc["image_id"])
+    if not rows:
+        st.caption("아직 저장된 처리 이력이 없습니다.")
+        return
+    names = user_names_cached()
+    table = []
+    for r in rows:
+        stats = r.get("stats") or {}
+        roi_r = r.get("roi")
+        table.append({
+            "저장 시각(한국)": (C.to_kst(r.get("created_at")).strftime("%m/%d %H:%M") if r.get("created_at") else "-"),
+            "저장한 사람": names.get(r.get("created_by"), r.get("created_by")),
+            "처리 단계": describe_steps(r.get("steps") or []),
+            "ROI": f"{roi_r['x']},{roi_r['y']} {roi_r['w']}×{roi_r['h']}" if roi_r else "-",
+            "대비(std) 변화": change_text((stats.get("before") or {}).get("std"), (stats.get("after") or {}).get("std")),
+        })
+    st.dataframe(table, hide_index=True, width="stretch")
+
+
 # ======================================================================
 # 화면
 # ======================================================================
 
-uploaded = st.file_uploader(
-    "영상 파일 (DICOM·PNG·JPEG) — 열어보기만 하고 저장하지 않습니다", type=EXTS, key="proc_upload"
-)
-if uploaded is None:
-    st.info("영상을 올리면 처리 단계를 골라 원본과 결과를 비교할 수 있습니다. "
-            "케이스에 등록된 영상 불러오기는 다음 업데이트에서 추가됩니다.")
-    st.stop()
+db = get_db()
+sources = ["케이스 영상", "파일 올리기"] if db is not None else ["파일 올리기"]
+source = st.segmented_control("영상 불러오기", sources, default=sources[0], key="proc_source") or sources[0]
+if db is None:
+    st.caption("Firestore가 연결되지 않아 파일 올리기만 쓸 수 있습니다. (처리 이력 저장 안 됨)")
+
+picked = None   # 케이스 영상이면 (case_id, images 문서)
+if source == "케이스 영상":
+    picked = pick_case_image(db)
+    if picked is None:
+        st.stop()
+    case_id, image_doc = picked
+    try:
+        data, filename = read_file(image_doc["path"]), image_doc["filename"]
+    except FileNotFoundError:
+        st.error("영상 기록은 있지만 서버에 파일이 없습니다. 관리자에게 알려주세요.")
+        st.stop()
+else:
+    uploaded = st.file_uploader(
+        "영상 파일 (DICOM·PNG·JPEG) — 열어보기만 하고 저장하지 않습니다", type=EXTS, key="proc_upload"
+    )
+    if uploaded is None:
+        st.info("영상을 올리면 처리 단계를 골라 원본과 결과를 비교할 수 있습니다. "
+                "처리 이력을 남기려면 '케이스 영상'에서 고르세요.")
+        st.stop()
+    data, filename = uploaded.getvalue(), uploaded.name
 
 try:
-    image, meta = load_cached(uploaded.getvalue(), uploaded.name)
+    image, meta = load_cached(data, filename)
 except ImageFormatError as exc:
     st.error(str(exc))
     st.stop()
@@ -192,8 +297,14 @@ with viewer:
 
     title = describe_steps(applied)
     show_image(image, key="proc_view", compare=result, titles=("원본", f"결과: {title}"), roi=roi)
-    if roi is not None:
-        show_roi_stats(image, result, roi, title)
+    compare = compare_roi(image, result, roi) if roi is not None else None
+    if compare is not None:
+        show_roi_stats(compare, title)
+
+    if picked is not None:
+        history_section(db, case_id, image_doc, image, result, applied, roi, compare, meta.get("window"))
+    else:
+        st.caption("파일 올리기로 연 영상은 처리 이력을 저장하지 않습니다.")
 
     with st.expander("적용된 설정 (처리 이력에 저장될 값)"):
         st.caption("기본값까지 채운 실제 값과 알고리즘 버전입니다. 같은 설정이면 같은 결과를 다시 만들 수 있습니다.")
