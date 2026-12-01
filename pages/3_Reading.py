@@ -1,11 +1,298 @@
-"""예비·최종 판독 입력, 불일치 확인. 주인: 예찬
+"""판독: 예비 소견(응급의), 최종 판독(판독의), 불일치 결과, 재연락·확인 메모. 주인: 예찬
 
+업무 동작은 workflow/actions.py, 규칙은 workflow/state.py·docs/state_rules.md.
+화면에서 버튼을 숨기는 것과 별개로, 모든 저장 함수가 역할·담당자·상태를 다시 검사한다.
 세션 키 접두어: read_, disc_
 """
 import streamlit as st
 
+from core import cases as C
 from core.auth import require_login
+from core.db import get_db
+from core.image_io import ImageFormatError, load_image
+from core.storage import read_file
+from core.viewer import show_image
+from workflow import actions as A
+from workflow import state as S
+from workflow.readings import FINAL, PRELIM
 
-require_login()
+FINDING_LABELS = {"absent": "없음", "suspected": "의심", "present": "있음"}
+SIDE_LABELS = {"left": "좌", "right": "우", "both": "양쪽", "none": "-"}
+SIZE_LABELS = {"small": "작음", "large": "큼"}
+FIELD_LABELS = {"finding": "소견 유무", "side": "좌우", "size": "크기"}
+GRADE_TEXT = {"major": "중대 불일치", "minor": "경미 불일치"}
+GRADE_COLOR = {"major": "#B42318", "minor": "#B54708"}
+CALLBACK_LABELS = {"reached": "연락 완료", "no_answer": "부재", "revisit": "재내원 예약"}
+ACTION_ERRORS = (C.ConflictError, C.TransitionError, C.NotFoundError, PermissionError, ValueError)
+
+user = require_login()
 st.title("판독")
-st.info("TODO(예찬): 예비 소견(응급의) / 최종 판독(판독의) 입력, 불일치 결과 표시")
+st.caption("교육용 프로토타입 · 모의 케이스만 사용 · 판정 결과는 교육용이며 실제 진단이 아님")
+
+db = get_db()
+if db is None:
+    st.warning("Firestore가 연결되지 않았습니다. `.streamlit/secrets.toml`의 [firebase] 설정을 확인하세요.")
+    st.stop()
+
+
+# ----- 공통 표시 -----
+
+def fmt_time(value) -> str:
+    v = C.to_kst(value)
+    return v.strftime("%Y-%m-%d %H:%M") if v else "-"
+
+
+def reading_text(r) -> str:
+    if not r:
+        return "아직 없음"
+    parts = [FINDING_LABELS.get(r.get("finding"), "-")]
+    if r.get("finding") != "absent":
+        parts.append(SIDE_LABELS.get(r.get("side"), "-"))
+    if r.get("size"):
+        parts.append(SIZE_LABELS.get(r["size"], r["size"]))
+    return " · ".join(parts)
+
+
+def badge(grade) -> str:
+    if grade not in GRADE_TEXT:
+        return "<span style='color:#5F6670'>불일치 없음</span>"
+    return (f"<span style='background:{GRADE_COLOR[grade]};color:#fff;padding:2px 8px;"
+            f"border-radius:4px;font-weight:600'>{GRADE_TEXT[grade]}</span>")
+
+
+def run_action(fn, *args, success) -> None:
+    """저장 함수를 부르고, 실패하면 이유를 보여준다. 성공 문구는 화면을 새로 그려도 보이게 남긴다.
+
+    success는 문구, 또는 저장 후 케이스를 받아 문구를 만드는 함수.
+    """
+    try:
+        result = fn(db, user, *args)
+    except ACTION_ERRORS as exc:
+        st.error(str(exc))
+    else:
+        st.session_state["read_flash"] = success(result) if callable(success) else success
+        st.rerun()
+
+
+def judged_message(case: dict) -> str:
+    """최종 판독 뒤 케이스가 '처리할 업무'에서 빠져도 판정 결과를 바로 알 수 있게 문구에 넣는다."""
+    grade = case.get("discrepancy_grade")
+    result = GRADE_TEXT.get(grade, "일치(불일치 없음)")
+    return f"{case['case_id']} 최종 판독을 저장했습니다. 판정: {result} → {S.STATE_LABELS.get(case['state'], case['state'])}"
+
+
+def reading_input(prefix: str, default=None) -> dict:
+    """소견 입력칸. 소견에 따라 필요한 칸만 보인다 (docs/state_rules.md 5절 입력 규칙)."""
+    default = default or {}
+    findings = list(FINDING_LABELS)
+    finding = st.radio("소견", findings, format_func=FINDING_LABELS.get, horizontal=True,
+                       index=findings.index(default.get("finding", "absent")), key=f"{prefix}_finding")
+    reading = {"finding": finding, "side": "none", "size": None}
+    if finding in ("suspected", "present"):
+        sides = ["left", "right", "both"]
+        side_default = default.get("side") if default.get("side") in sides else "left"
+        help_text = "'양쪽'은 양쪽 모두 의심될 때만 고르세요." if finding == "suspected" else None
+        reading["side"] = st.radio("좌우", sides, format_func=SIDE_LABELS.get, horizontal=True,
+                                   index=sides.index(side_default), key=f"{prefix}_side", help=help_text)
+    if finding == "present":
+        sizes = list(SIZE_LABELS)
+        size_default = default.get("size") if default.get("size") in sizes else "small"
+        reading["size"] = st.radio("크기", sizes, format_func=SIZE_LABELS.get, horizontal=True,
+                                   index=sizes.index(size_default), key=f"{prefix}_size")
+    return reading
+
+
+# ----- 업무 목록 -----
+
+def is_my_todo(case: dict) -> bool:
+    """역할별 '처리할 업무' (안내문 2쪽: 목록에서 처리할 업무와 완료된 업무를 구분)."""
+    state, role = case.get("state"), user["role"]
+    if role == "er":
+        return state in (S.RECEIVED, S.NEEDS_REVIEW, S.NEEDS_CALLBACK)
+    if role == "radiologist":
+        return case.get("assigned_radiologist_uid") == user["uid"] and state in (S.PRELIM_DONE, S.FINAL_IN_PROGRESS)
+    return state == S.FINAL_DONE   # 관리자: 판정 반영이 멈춘 케이스
+
+
+TODO_HELP = {
+    "er": "예비 판독 전, 확인 필요(경미), 재연락 필요(중대) 케이스",
+    "radiologist": "나에게 배정된 최종 판독 대기·판독 중 케이스",
+    "admin": "판정 반영이 멈춘 케이스 (배정·재연락 현황은 관리자 메뉴)",
+}
+
+message = st.session_state.pop("read_flash", None)
+if message:
+    st.success(message)
+
+all_cases = C.list_cases(db)
+todo = [c for c in all_cases if is_my_todo(c)]
+view = st.radio("목록", ["처리할 업무", "전체 케이스"], horizontal=True, key="read_view",
+                help=TODO_HELP.get(user["role"]))
+rows = todo if view == "처리할 업무" else all_cases
+st.caption(f"처리할 업무 {len(todo)}건 · 전체 {len(all_cases)}건 (최근 {C.SEARCH_LIMIT}건 기준)")
+
+if not rows:
+    st.info("처리할 업무가 없습니다." if view == "처리할 업무" else "케이스가 없습니다.")
+    st.stop()
+
+labels = {c["case_id"]: f"{c['case_id']} · {c['patient_id']} · {S.STATE_LABELS.get(c['state'], c['state'])}"
+          + (f" · {GRADE_TEXT[c['discrepancy_grade']]}" if c.get("discrepancy_grade") in GRADE_TEXT else "")
+          for c in rows}
+case_id = st.selectbox("케이스", list(labels), format_func=labels.get, key="read_case")
+
+try:
+    case = C.get_case(db, case_id)
+except C.NotFoundError as exc:
+    st.error(str(exc))
+    st.stop()
+
+# 최종 판독 완료 뒤 판정 반영이 중간에 멈춘 케이스는 여기서 다시 반영한다 (workflow/actions.py 저장 순서)
+if case["state"] == S.FINAL_DONE:
+    try:
+        case = A.apply_pending_judgement(db, case_id)
+    except ACTION_ERRORS as exc:
+        st.error(f"판정 반영 실패: {exc}")
+
+names = C.user_names(db)
+state, role = case["state"], user["role"]
+st.divider()
+
+# ----- 케이스 요약 -----
+st.subheader(f"{case['case_id']} · {case['patient_id']}")
+m1, m2, m3, m4 = st.columns(4)
+m1.metric("상태", S.STATE_LABELS.get(state, state))
+m2.metric("담당 판독의", names.get(case.get("assigned_radiologist_uid"), "미배정"))
+m3.metric("내원(한국)", fmt_time(case.get("visit_at")))
+m4.metric("재연락 기한(한국)", fmt_time(case.get("callback_due_at")))
+st.caption(f"주증상: {case.get('chief_complaint') or '-'} · 영상 {case.get('image_count', 0)}장")
+
+left, right = st.columns([3, 2], gap="large")
+
+# ----- 영상 -----
+with left:
+    images = C.list_images(db, case_id)
+    if images:
+        img_labels = {i["image_id"]: f"{i['filename']} ({i['width']}×{i['height']})" for i in images}
+        image_id = st.selectbox("영상", list(img_labels), format_func=img_labels.get, key=f"read_img_pick_{case_id}")
+        img = next(i for i in images if i["image_id"] == image_id)
+        try:
+            array, _ = load_image(read_file(img["path"]), img["filename"])
+            show_image(array, key=f"read_img_{image_id}")
+        except FileNotFoundError:
+            st.error("영상 기록은 있지만 서버에 파일이 없습니다. 관리자에게 알려주세요.")
+        except ImageFormatError as exc:
+            st.error(str(exc))
+        st.caption("흉막선 강조 보기는 '영상처리' 메뉴에서 볼 수 있습니다.")
+    else:
+        st.info("등록된 영상이 없습니다. 케이스 메뉴에서 영상을 올리세요.")
+
+# ----- 소견 -----
+with right:
+    prelim = A.get_reading(db, case_id, PRELIM)
+    final = A.get_reading(db, case_id, FINAL)
+
+    st.markdown("**예비 소견 (응급의)**")
+    st.write(reading_text(prelim))
+    if prelim and prelim.get("memo"):
+        st.caption(f"메모: {prelim['memo']}")
+
+    if role == "er" and state == S.RECEIVED:
+        new_prelim = reading_input("read_prelim", prelim)
+        memo = st.text_input("메모 (선택)", key="read_prelim_memo")
+        if st.button("예비 판독 완료", type="primary", key="read_prelim_submit"):
+            run_action(A.save_prelim, case_id, state, new_prelim, memo, success="예비 판독을 완료했습니다.")
+    elif role == "er" and state == S.PRELIM_DONE:
+        with st.expander("예비 소견 수정 (최종 판독 시작 전까지)"):
+            new_prelim = reading_input("read_prelim_edit", prelim)
+            memo = st.text_input("메모", value=(prelim or {}).get("memo", ""), key="read_prelim_edit_memo")
+            if st.button("수정 저장", key="read_prelim_edit_submit"):
+                run_action(A.save_prelim, case_id, state, new_prelim, memo, success="예비 소견을 수정했습니다.")
+
+    st.divider()
+    st.markdown("**최종 판독 (판독의)**")
+    st.write(reading_text(final))
+    if final and final.get("memo"):
+        st.caption(f"메모: {final['memo']}")
+
+    if role == "radiologist" and state == S.PRELIM_DONE:
+        if S.can_transition(case, S.FINAL_IN_PROGRESS, user, check_inputs=False):
+            if st.button("판독 시작", type="primary", key="read_final_start"):
+                run_action(A.start_final, case_id, success="최종 판독을 시작했습니다.")
+        else:
+            st.caption(S.check_transition(case, S.FINAL_IN_PROGRESS, user, check_inputs=False))
+    elif role == "radiologist" and state == S.FINAL_IN_PROGRESS:
+        if S.can_transition(case, S.FINAL_DONE, user, check_inputs=False):
+            new_final = reading_input("read_final", final)
+            memo = st.text_input("메모 (선택)", key="read_final_memo")
+            if st.button("최종 판독 완료", type="primary", key="read_final_submit"):
+                run_action(A.save_final, case_id, new_final, memo, success=judged_message)
+        else:
+            st.caption(S.check_transition(case, S.FINAL_DONE, user, check_inputs=False))
+    elif role == "radiologist" and state in S.REJUDGE_STATES and S.check_final_edit(case, user) is None:
+        with st.expander("최종 판독 수정 (다시 판정)"):
+            st.caption("이전 값은 수정 이력에 남습니다. 새 불일치가 생기거나 좌우처럼 크게 바뀌면 케이스가 다시 열립니다.")
+            new_final = reading_input("read_final_edit", final)
+            memo = st.text_input("수정 사유", key="read_final_edit_memo")
+            if st.button("수정 저장", key="read_final_edit_submit"):
+                run_action(A.update_final, case_id, state, new_final, memo or None,
+                           success=judged_message)
+
+# ----- 판정 결과와 후속 조치 -----
+disc = A.get_latest_discrepancy(db, case)
+if final and state in S.REJUDGE_STATES:
+    st.divider()
+    st.markdown("**판정 결과**")
+    if disc is None:
+        st.markdown(badge(None), unsafe_allow_html=True)
+    else:
+        st.markdown(badge(disc["grade"]) + "&nbsp; 다른 항목: "
+                    + ", ".join(FIELD_LABELS.get(f, f) for f in disc["fields"]), unsafe_allow_html=True)
+        st.table([
+            {"구분": "예비 소견", "소견": reading_text(disc["prelim"])},
+            {"구분": "최종 판독", "소견": reading_text(disc["final"])},
+        ])
+
+        if disc["grade"] == "major":
+            due = case.get("callback_due_at") or disc.get("due_at")
+            if state == S.NEEDS_CALLBACK and due and due < C.now_utc():
+                st.error(f"재연락 기한이 지났습니다 (기한: {fmt_time(due)})")
+            attempts = disc.get("callback_attempts", [])
+            if attempts:
+                st.caption("재연락 기록")
+                st.table([{
+                    "시각(한국)": fmt_time(a["at"]),
+                    "결과": CALLBACK_LABELS.get(a["result"], a["result"]),
+                    "기록한 사람": names.get(a["by_uid"], a["by_uid"]),
+                    "메모": a.get("note") or "-",
+                } for a in attempts])
+            if role == "er" and state == S.NEEDS_CALLBACK:
+                result = st.radio("재연락 결과", list(CALLBACK_LABELS), format_func=CALLBACK_LABELS.get,
+                                  horizontal=True, key="disc_callback_result")
+                note = st.text_input("재연락 메모", key="disc_callback_note")
+                if st.button("재연락 기록", type="primary", key="disc_callback_submit"):
+                    done = "재연락 완료로 처리했습니다." if result != "no_answer" else "부재로 기록했습니다. 다시 연락해 주세요."
+                    run_action(A.save_callback, case_id, result, note, success=done)
+        elif disc["grade"] == "minor":
+            if disc.get("review_memo"):
+                st.caption(f"확인 메모: {disc['review_memo']} ({names.get(disc.get('resolved_by'), '-')}, "
+                           f"{fmt_time(disc.get('resolved_at'))})")
+            if role == "er" and state == S.NEEDS_REVIEW:
+                memo = st.text_area("확인 메모", key="disc_review_memo", placeholder="예: 크기 차이 확인, 추가 조치 불필요")
+                if st.button("확인 완료", type="primary", key="disc_review_submit"):
+                    run_action(A.save_review_memo, case_id, memo, success="확인 메모를 남기고 종료했습니다.")
+
+# ----- 이력 -----
+with st.expander("소견 수정 이력"):
+    shown = False
+    for label, doc in (("예비 소견", prelim), ("최종 판독", final)):
+        for rev in (doc or {}).get("revisions", []):
+            shown = True
+            st.write(f"{label} · {fmt_time(rev['at'])}에 {names.get(rev['by_uid'], rev['by_uid'])}가 쓴 "
+                     f"이전 버전: {reading_text(rev)}" + (f" (메모: {rev['memo']})" if rev.get("memo") else ""))
+    if not shown:
+        st.caption("수정 이력이 없습니다.")
+with st.expander("상태 변경 이력"):
+    for h in C.get_history(db, case_id):
+        frm = S.STATE_LABELS.get(h["from_state"], "-") if h["from_state"] else "-"
+        by = "시스템" if h["by_uid"] is None else names.get(h["by_uid"], h["by_uid"])
+        st.write(f"{fmt_time(h['at'])} · {frm} → {S.STATE_LABELS.get(h['to_state'], h['to_state'])} · {by} · {h['reason']}")
