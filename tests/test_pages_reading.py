@@ -111,6 +111,9 @@ def test_full_flow_on_screens(db):
     at = open_page(db, READING, ER)
     at.radio(key="read_view").set_value("전체 케이스").run()
     no_errors(at)
+    assert not any("케이스 요약 리포트: C-0001" in m.value for m in at.markdown)   # 버튼 전에는 안 만든다
+    at.button(key="read_report_make_C-0001").click().run()
+    no_errors(at)
     report = "\n".join(m.value for m in at.markdown)
     assert "케이스 요약 리포트: C-0001" in report
     assert "중대 불일치" in report and "연락 완료" in report and "종료" in report

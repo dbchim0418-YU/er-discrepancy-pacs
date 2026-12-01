@@ -3,11 +3,13 @@
 업무 동작은 workflow/actions.py, 배정은 core/cases.assign_radiologist(채민).
 세션 키 접두어: admin_
 """
+import pandas as pd
 import streamlit as st
 
 from core import cases as C
 from core.auth import require_login, require_role
 from core.db import get_db
+from core.ui import overdue_cell_style
 from workflow import actions as A
 from workflow import state as S
 
@@ -99,12 +101,14 @@ with tab_callback:
     st.markdown("**재연락 필요** · 기한이 가까운 순")
     board = A.callback_board(cases, now)
     if board:
-        st.dataframe([{
+        # 홈 표와 같은 표시: 이모지 없이 "N시간 초과" 빨간 글자 (PR #31 리뷰, core/ui.py)
+        df = pd.DataFrame([{
             "케이스": c["case_id"],
             "환자": c["patient_id"],
             "재연락 기한(한국)": fmt_time(c.get("callback_due_at")),
-            "기한": "⚠ 초과" if c["overdue"] else "남음",
-        } for c in board], hide_index=True, width="stretch")
+            "남은 시간": C.callback_due_text(c, now)[0],
+        } for c in board])
+        st.dataframe(df.style.map(overdue_cell_style, subset=["남은 시간"]), hide_index=True, width="stretch")
     else:
         st.info("재연락이 필요한 케이스가 없습니다.")
 
