@@ -261,7 +261,7 @@ if source == "케이스 영상":
         st.stop()
 else:
     uploaded = st.file_uploader(
-        "영상 파일 (DICOM·PNG·JPEG) — 열어보기만 하고 저장하지 않습니다", type=EXTS, key="proc_upload"
+        "영상 파일 (DICOM) — 열어보기만 하고 저장하지 않습니다", type=EXTS, key="proc_upload"
     )
     if uploaded is None:
         st.info("영상을 올리면 처리 단계를 골라 원본과 결과를 비교할 수 있습니다. "
