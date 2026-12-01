@@ -26,11 +26,11 @@
 ```
 users/{uid}                         채민  역할 정보
 cases/{case_id}                     채민  케이스
-  └ history/{자동ID}                 예찬  상태 변경 이력 [제안: PR #7]
+  └ history/{자동ID}                 예찬  상태 변경 이력
 images/{image_id}                   채민  영상 파일 정보 (파일은 서버 디스크)
 processing/{processing_id}          주연  강조 보기 처리 이력
-readings/{reading_id}               예찬  예비·최종 소견
-discrepancies/{discrepancy_id}      예찬  불일치 판정 결과
+readings/{case_id}_{prelim|final}  예찬  예비·최종 소견 (케이스마다 하나씩)
+discrepancies/{자동ID}               예찬  불일치 판정 기록 (판정할 때마다 새 문서)
 counters/cases                      채민  케이스 번호 카운터
 ```
 
@@ -55,14 +55,15 @@ counters/cases                      채민  케이스 번호 카운터
 | `chief_complaint` | string | 흉통 | 채민 | 주증상 짧은 메모 |
 | `state` | string | `RECEIVED` | 채민(생성), 예찬(변경) | `workflow/state.py`의 상태 값 |
 | `image_count` | number | 2 | 채민 | 등록된 영상 수. 영상 저장과 **같은 트랜잭션**에서 +1. 예비 판독 완료 조건(영상 1장 이상)에 사용 (PR #14 리뷰) |
-| `assigned_radiologist_uid` | string \| null | `y2ba31…` | 채민(관리자 배정) | 담당 판독의 [제안: PR #7] |
+| `assigned_radiologist_uid` | string \| null | `y2ba31…` | 채민(관리자 배정) | 담당 판독의 (11/30 확정) |
 | `discrepancy_grade` | string \| null | `major` | 예찬 | `discrepancies`의 최신 등급 **요약 복사** (4절) |
-| `callback_due_at` | timestamp \| null | 판정 + 24시간 | 예찬 | 재연락 기한 [제안: PR #7] |
+| `callback_due_at` | timestamp \| null | 판정 + 24시간 | 예찬 | 재연락 기한. 중대 불일치일 때만 (11/30 확정, `CALLBACK_HOURS = 24`) |
+| `latest_discrepancy_id` | string \| null | `aB3xK9…` | 예찬 | 최신 판정 기록 문서 ID. 일치면 null. 복합 색인 없이 최신 판정을 바로 찾기 위해 (PR #24 리뷰) |
 | `created_by` | string | UID | 채민 | 등록한 응급의 |
 | `created_at` | timestamp | | 채민 | |
 | `updated_at` | timestamp | | 바꾸는 사람 모두 | 문서를 고칠 때마다 갱신 |
 
-### `cases/{case_id}/history/{자동ID}` [제안: PR #7]
+### `cases/{case_id}/history/{자동ID}`
 
 | 필드 | 타입 | 설명 |
 | --- | --- | --- |
@@ -93,14 +94,50 @@ counters/cases                      채민  케이스 번호 카운터
 | --- | --- | --- |
 | `last_number` | number | 마지막으로 발급한 케이스 번호 |
 
-### `processing`, `readings`, `discrepancies`
+### `readings/{case_id}_prelim`, `readings/{case_id}_final` (예찬)
 
-세부 필드는 담당자가 정해서 이 문서에 추가한다. 공통으로 꼭 넣을 필드:
+케이스마다 예비·최종 소견이 하나씩이라 **문서 ID를 정해 둔다**(`C-0001_prelim`). 같은 요청을 다시 보내도 덮어써서 중복이 생기지 않고, 색인 없이 바로 찾는다. 코드: `workflow/readings.py`, `workflow/actions.py`
+
+| 필드 | 타입 | 예시 | 설명 |
+| --- | --- | --- | --- |
+| `case_id` | string | `C-0001` | 연결된 케이스 |
+| `kind` | string | `prelim` | `prelim`(예비, 응급의) / `final`(최종, 판독의) |
+| `finding` | string | `present` | `absent` / `suspected` / `present` |
+| `side` | string | `left` | `left` / `right` / `both` / `none` (없음이면 `none`) |
+| `size` | string \| null | `small` | `small` / `large`. 있음일 때만, 그 외 null |
+| `memo` | string | | 자유 메모 (최대 500자) |
+| `author_uid`, `created_at` | string, timestamp | | 처음 작성한 사람·시각 |
+| `updated_by`, `updated_at` | string, timestamp | | 마지막으로 고친 사람·시각 |
+| `revisions` | array | | 수정 이력. 한 줄 = 바뀌기 전 버전 `{finding, side, size, memo, by_uid, at}`. 지우지 않는다 |
+
+### `discrepancies/{자동ID}` (예찬)
+
+판정할 때마다 **새 문서**를 만들고 이전 판정은 지우지 않는다. 케이스의 최신 판정은 `cases.latest_discrepancy_id`로 찾는다. 일치면 문서를 만들지 않는다. 코드: `workflow/discrepancy.py`, `workflow/actions.py`
+
+| 필드 | 타입 | 예시 | 설명 |
+| --- | --- | --- | --- |
+| `case_id` | string | `C-0001` | 연결된 케이스 |
+| `grade` | string | `major` | `major`(중대) / `minor`(경미) |
+| `fields` | array | `["side", "size"]` | 다른 항목: `finding` / `side` / `size` |
+| `prelim`, `final` | map | `{finding, side, size}` | 이 판정에 쓴 예비·최종 소견. 나중에 최종 판독이 수정돼도 판정 근거가 남는다 |
+| `callback_status` | string \| null | `pending` | 중대만: `pending`(재연락 필요) / `done`(완료). 경미는 null |
+| `callback_attempts` | array | | 재연락 시도. 한 줄 = `{result, note, by_uid, at}`. `result`는 `reached` / `no_answer` / `revisit` |
+| `callback_result` | string \| null | `reached` | 완료된 결과 (`reached` 또는 `revisit`) |
+| `due_at` | timestamp \| null | | 중대만: 판정 + 24시간 |
+| `review_memo` | string \| null | | 경미만: 응급의 확인 메모 |
+| `resolved_by`, `resolved_at` | string, timestamp \| null | | 재연락 완료 또는 확인 메모를 남긴 사람·시각 |
+| `created_at` | timestamp | | 판정 시각 |
+
+- 재연락·확인 메모는 **트랜잭션 안에서 판정 문서를 다시 읽고** 저장한다. 두 사람이 동시에 기록해도 사라지지 않고, 이미 완료된 판정에는 더 쌓이지 않는다 (PR #24 리뷰)
+- 판정 문서에는 작성자가 없다. 판정은 시스템이 하고, 실행 기록은 `history`(`by_uid = null`)에 남는다
+
+### `processing` (주연)
+
+세부 필드는 주연이 정해서 추가한다. 공통으로 꼭 넣을 필드:
 
 | 필드 | 이유 |
 | --- | --- |
-| `case_id` | 케이스와 연결 |
-| `image_id` | `processing`만 해당. 어떤 영상을 처리했는지 |
+| `case_id`, `image_id` | 어느 케이스의 어떤 영상을 처리했는지 |
 | `created_by`, `created_at` | 누가·언제 |
 
 ---
@@ -153,6 +190,6 @@ counters/cases                      채민  케이스 번호 카운터
 
 ## 5. 팀 확인이 필요한 것
 
-1. `assigned_radiologist_uid`, `callback_due_at`, `history` 하위 컬렉션: PR #7 제안과 함께 회의에서 확정
+1. ~~`assigned_radiologist_uid`, `callback_due_at`, `history` 하위 컬렉션~~ → **확정** (11/30, `docs/state_rules.md` 9절)
 2. ~~시스템 전환의 `by_uid` 값~~ → **null로 확정** (PR #21 리뷰)
-3. `processing`·`readings`·`discrepancies` 세부 필드: 주연·예찬이 2주차 구현 전에 이 문서에 추가
+3. ~~`readings`·`discrepancies` 세부 필드~~ → 3절에 추가 (예찬). `processing` 세부 필드는 주연이 추가
