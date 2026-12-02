@@ -75,3 +75,19 @@ def test_original_image_is_not_modified(xray):
 @needs_model
 def test_model_is_loaded_once():
     assert ai.load_model() is ai.load_model()
+
+
+@needs_model
+@pytest.mark.parametrize("raw, flag", [(0.04996, True), (0.04994, False), (0.05, True)])
+def test_flag_uses_rounded_score(monkeypatch, raw, flag):
+    """화면에 보이는 점수(소수 4자리)와 경고가 항상 맞는다: 0.04996 → 0.05 → 경고 (#51 리뷰, 예찬)."""
+    import torch
+
+    class FakeModel:
+        pathologies = ["Atelectasis", ai.TARGET]
+
+        def __call__(self, x):
+            return torch.tensor([[0.0, raw]])
+    monkeypatch.setattr(ai, "_model", FakeModel())
+    r = ai.predict_pneumothorax(np.zeros((64, 64), dtype=np.uint8))
+    assert r["flag"] is flag and r["flag"] == (r["score"] >= ai.THRESHOLD)

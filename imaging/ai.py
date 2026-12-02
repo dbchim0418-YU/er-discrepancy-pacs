@@ -106,9 +106,10 @@ def predict_pneumothorax(image: np.ndarray) -> dict:
     x = torch.from_numpy(preprocess(image))[None, ...]                     # (1, 1, 512, 512)
     with torch.no_grad():
         out = model(x)[0, model.pathologies.index(TARGET)]
-    score = float(np.clip(float(out), 0.0, 1.0))
+    # 반올림한 점수로 경고를 정한다. 반올림 전 값으로 정하면 0.04996이 화면엔 0.0500인데 경고가 안 뜬다 (#51 리뷰, 예찬)
+    score = round(float(np.clip(float(out), 0.0, 1.0)), 4)
     return {
-        "score": round(score, 4),
+        "score": score,
         "flag": score >= THRESHOLD,
         "threshold": THRESHOLD,
         "model": MODEL_WEIGHTS,
