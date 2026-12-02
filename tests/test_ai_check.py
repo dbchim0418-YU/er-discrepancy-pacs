@@ -69,6 +69,35 @@ def test_should_warn(reading, score, expected):
     assert AIC.should_warn(reading, s) is expected
 
 
+def test_score_text_shows_three_digits():
+    # 기준 0.05 근처는 둘째 자리로 반올림하면 헷갈린다 (PR #49 리뷰, 주연)
+    assert AIC.score_text(0.046, 0.05) == "점수 0.046 < 기준 0.050"
+    assert AIC.score_text(0.074, 0.05) == "점수 0.074 ≥ 기준 0.050"
+    assert AIC.score_text(0.074, None) == "점수 0.074"
+
+
+def test_default_predictor_prefers_stored(monkeypatch):
+    import sys
+    import types
+    store = types.ModuleType("imaging.ai_store")
+    store.stored_predictor = lambda db: ("stored", db)
+    monkeypatch.setitem(sys.modules, "imaging.ai_store", store)
+    assert AIC.default_predictor("db") == ("stored", "db")
+
+
+def test_default_predictor_none_when_torch_missing(monkeypatch):
+    import sys
+    import types
+    monkeypatch.setitem(sys.modules, "imaging.ai_store", None)          # 저장 모듈 없음
+    ai = types.ModuleType("imaging.ai")
+    ai.is_available = lambda: False
+    ai.predict_pneumothorax = lambda image: {}
+    monkeypatch.setitem(sys.modules, "imaging.ai", ai)
+    import imaging
+    monkeypatch.setattr(imaging, "ai", ai, raising=False)              # 진짜 모듈을 이미 불러온 경우에도
+    assert AIC.default_predictor("db") is None
+
+
 def test_should_warn_false_without_ai():
     assert AIC.should_warn(ABSENT, None) is False
     assert AIC.should_warn(ABSENT, AIC.check_images([], None)) is False
@@ -79,8 +108,8 @@ def test_record_and_text():
     s = AIC.check_images([("i1", "a")], by_image({"a": result(0.31)}))
     rec = AIC.ai_check_record(s, warned=True, now=now)
     assert (rec["warned"], rec["score"], rec["image_id"], rec["checked_at"]) == (True, 0.31, "i1", now)
-    assert AIC.ai_check_text(rec) == "경고 표시 (점수 0.31, 기준 0.05, 모델 m)"
-    assert AIC.ai_check_text({**rec, "warned": False}) == "기흉 의심 (점수 0.31, 기준 0.05, 모델 m)"
+    assert AIC.ai_check_text(rec) == "경고 표시 (점수 0.310 ≥ 기준 0.050, 모델 m)"
+    assert AIC.ai_check_text({**rec, "warned": False}) == "기준 넘음 (점수 0.310 ≥ 기준 0.050, 모델 m)"
     assert AIC.ai_check_text(AIC.ai_check_record(AIC.check_images([], None), False, now)) == "AI 사용 불가"
     assert AIC.ai_check_text(None) == "AI 확인 안 함"
     assert AIC.ai_check_record(None, False, now) is None
@@ -133,5 +162,5 @@ def test_save_prelim_without_ai_has_no_field(db):
 def test_report_shows_ai_check(db):
     A.save_prelim(db, ER, "C-0001", S.RECEIVED, ABSENT, "", _record(0.31, True))
     r = R.load_case_report(db, "C-0001", processing_loader=lambda db, case, images: [])
-    assert r["prelim"]["ai"] == "경고 표시 (점수 0.31, 기준 0.05, 모델 m)"
+    assert r["prelim"]["ai"] == "경고 표시 (점수 0.310 ≥ 기준 0.050, 모델 m)"
     assert "- AI 보조 확인: 경고 표시" in R.report_markdown(r)

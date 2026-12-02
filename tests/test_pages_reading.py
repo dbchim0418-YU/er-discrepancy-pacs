@@ -32,7 +32,7 @@ def db(monkeypatch, tmp_path):
     case = C.create_case(d, ER, "MOCK-9001", C.now_utc() - dt.timedelta(hours=1), "흉통")
     C.add_image(d, ER, case["case_id"], dicom_bytes(np.full((16, 20), 90)), "chest.dcm", storage_root=tmp_path)
     monkeypatch.setattr(core.db, "get_db", lambda: d)
-    monkeypatch.setattr(AIC, "default_predictor", lambda: None)   # 실제 AI 모델은 돌리지 않음 (아래 AI 테스트에서 바꿈)
+    monkeypatch.setattr(AIC, "default_predictor", lambda db=None: None)   # 실제 AI 모델은 돌리지 않음 (아래 AI 테스트에서 바꿈)
     d.storage_root = str(tmp_path)
     return d
 
@@ -160,11 +160,11 @@ def prelim_ai(db) -> dict:
 
 
 def test_ai_warning_when_absent_and_saved_with_prelim(db, monkeypatch):
-    monkeypatch.setattr(AIC, "default_predictor", lambda: fake_ai(0.31))
+    monkeypatch.setattr(AIC, "default_predictor", lambda db=None: fake_ai(0.31))
     at = open_page(db, READING, ER)
     no_errors(at)
     assert at.radio(key="read_prelim_finding").value == "absent"
-    assert any("기흉 가능성을 높게" in w.value for w in at.warning)
+    assert any("경고 기준을 넘었습니다" in w.value for w in at.warning)
 
     at.button(key="read_prelim_submit").click().run()
     no_errors(at)
@@ -175,10 +175,10 @@ def test_ai_warning_when_absent_and_saved_with_prelim(db, monkeypatch):
 
 def test_ai_warning_then_changed_to_present_is_recorded(db, monkeypatch):
     # 경고를 보고 소견을 "있음"으로 바꾼 경우 = AI가 잡은 사례. 경고 표시 기록이 남아야 한다
-    monkeypatch.setattr(AIC, "default_predictor", lambda: fake_ai(0.31))
+    monkeypatch.setattr(AIC, "default_predictor", lambda db=None: fake_ai(0.31))
     at = open_page(db, READING, ER)
     at.radio(key="read_prelim_finding").set_value("present").run()
-    assert not any("기흉 가능성을 높게" in w.value for w in at.warning)   # "있음"에는 경고 없음
+    assert not any("경고 기준을 넘었습니다" in w.value for w in at.warning)   # "있음"에는 경고 없음
     at.button(key="read_prelim_submit").click().run()
     no_errors(at)
     ai = prelim_ai(db)
@@ -186,9 +186,9 @@ def test_ai_warning_then_changed_to_present_is_recorded(db, monkeypatch):
 
 
 def test_no_warning_when_ai_score_low(db, monkeypatch):
-    monkeypatch.setattr(AIC, "default_predictor", lambda: fake_ai(0.01))
+    monkeypatch.setattr(AIC, "default_predictor", lambda db=None: fake_ai(0.01))
     at = open_page(db, READING, ER)
-    assert not at.warning and any("기흉 점수 0.01" in c.value for c in at.caption)
+    assert not at.warning and any("점수 0.010 < 기준 0.050" in c.value for c in at.caption)
     at.button(key="read_prelim_submit").click().run()
     assert prelim_ai(db)["warned"] is False
 
@@ -205,7 +205,22 @@ def test_ai_unavailable_does_not_block(db):
 def test_ai_error_does_not_break_page(db, monkeypatch):
     def broken(image):
         raise RuntimeError("가중치를 받지 못함")
-    monkeypatch.setattr(AIC, "default_predictor", lambda: broken)
+    monkeypatch.setattr(AIC, "default_predictor", lambda db=None: broken)
     at = open_page(db, READING, ER)
     no_errors(at)
     assert any("가중치를 받지 못함" in c.value for c in at.caption)
+
+
+def test_prelim_edit_does_not_run_ai_again(db, monkeypatch):
+    # 예비 판독 완료 뒤 수정 칸(접혀 있어도 실행됨)에서는 AI를 다시 돌리지 않고 저장된 결과만 보여 준다
+    monkeypatch.setattr(AIC, "default_predictor", lambda db=None: fake_ai(0.31))
+    at = open_page(db, READING, ER)
+    at.button(key="read_prelim_submit").click().run()
+    calls = []
+    monkeypatch.setattr(AIC, "default_predictor", lambda db=None: calls.append(1) or fake_ai(0.31))
+    at = open_page(db, READING, ER)
+    at.radio(key="read_view").set_value("전체 케이스").run()
+    no_errors(at)
+    assert at.button(key="read_prelim_edit_submit")                       # 수정 칸이 그려졌는데
+    assert calls == []                                                    # AI는 다시 돌리지 않음
+    assert any("경고 표시 (점수 0.310 ≥ 기준 0.050" in c.value for c in at.caption)

@@ -109,7 +109,7 @@ def ai_summary(case_id: str, images: list[dict]) -> dict:
     cache = st.session_state.setdefault("read_ai_cache", {})
     key = f"{case_id}:" + ",".join(i["image_id"] for i in images)
     if key not in cache:
-        predictor = AIC.default_predictor()
+        predictor = AIC.default_predictor(db)
         arrays = []
         if predictor is not None:
             for i in images:
@@ -117,7 +117,7 @@ def ai_summary(case_id: str, images: list[dict]) -> dict:
                     arrays.append((i["image_id"], load_image(read_file(i["path"]), i["filename"])[0]))
                 except (FileNotFoundError, ImageFormatError):
                     continue   # 파일이 없는 영상은 빼고 확인 (영상 칸에 이미 오류 안내)
-        with st.spinner("AI가 영상을 확인하는 중..."):
+        with st.spinner("AI가 영상을 확인하는 중... (영상마다 처음 한 번은 서버에서 10초쯤 걸립니다)"):
             cache[key] = AIC.check_images(arrays, predictor)
     return cache[key]
 
@@ -134,13 +134,11 @@ def prelim_ai_check(case_id: str, reading: dict, images: list[dict]):
     warned_key = f"read_ai_warned_{case_id}"
     if AIC.should_warn(reading, summary):
         st.session_state[warned_key] = True
-        st.warning(AIC.warning_text(summary), icon="⚠️")
+        st.warning(AIC.warning_text(summary))
     elif not summary["available"]:
         st.caption(f"AI 보조 확인 사용 불가: {summary['error']}")
     else:
-        threshold = summary["threshold"]
-        basis = f" (기준 {threshold:.2f})" if threshold is not None else ""
-        st.caption(f"AI 보조 확인: 기흉 점수 {summary['score']:.2f}{basis} · 참고용")
+        st.caption(f"AI 보조 확인: 기흉 {AIC.score_text(summary['score'], summary['threshold'])} · 참고용 (확률 아님)")
     return summary, bool(st.session_state.get(warned_key))
 
 
@@ -257,11 +255,13 @@ with right:
             save_prelim_with_ai(case_id, state, new_prelim, memo, ai, success="예비 판독을 완료했습니다.")
     elif role == "er" and state == S.PRELIM_DONE:
         with st.expander("예비 소견 수정 (최종 판독 시작 전까지)"):
+            # 경고는 처음 저장할 때 이미 보여 줬다. 접힌 칸도 Streamlit이 실행하므로 여기서는 AI를 다시 돌리지 않고
+            # 저장된 결과만 보여 준다 (서버에서 한 장 11초, PR #49 리뷰). 수정 저장해도 AI 기록은 그대로 남는다.
+            st.caption(f"AI 보조 확인(처음 저장 때): {AIC.ai_check_text((prelim or {}).get('ai_check'))}")
             new_prelim = reading_input("read_prelim_edit", prelim)
-            ai = prelim_ai_check(case_id, new_prelim, images)
             memo = st.text_input("메모", value=(prelim or {}).get("memo", ""), key="read_prelim_edit_memo")
             if st.button("수정 저장", key="read_prelim_edit_submit"):
-                save_prelim_with_ai(case_id, state, new_prelim, memo, ai, success="예비 소견을 수정했습니다.")
+                run_action(A.save_prelim, case_id, state, new_prelim, memo, success="예비 소견을 수정했습니다.")
 
     st.divider()
     st.markdown("**최종 판독 (판독의)**")
