@@ -4,42 +4,14 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from core.image_io import ImageFormatError, detect_format, load_image
-
-
-def _png_bytes(arr: np.ndarray) -> bytes:
-    buf = io.BytesIO()
-    Image.fromarray(arr).save(buf, format="PNG")
-    return buf.getvalue()
+from core.image_io import ImageFormatError, check_chest_xray, detect_format, load_image
+from core.ui import dicom_summary
+from tests.dicom_helpers import dicom_bytes
 
 
 def _dicom_bytes(pixels: np.ndarray, photometric: str = "MONOCHROME2") -> bytes:
-    """테스트용 최소 DICOM(16비트 흑백)을 메모리에서 만든다."""
-    from pydicom.dataset import Dataset, FileMetaDataset
-    from pydicom.uid import ExplicitVRLittleEndian, SecondaryCaptureImageStorage, generate_uid
-
-    meta = FileMetaDataset()
-    meta.MediaStorageSOPClassUID = SecondaryCaptureImageStorage
-    meta.MediaStorageSOPInstanceUID = generate_uid()
-    meta.TransferSyntaxUID = ExplicitVRLittleEndian
-
-    ds = Dataset()
-    ds.file_meta = meta
-    ds.SOPClassUID = SecondaryCaptureImageStorage
-    ds.SOPInstanceUID = meta.MediaStorageSOPInstanceUID
-    ds.Modality = "DX"
-    ds.Rows, ds.Columns = pixels.shape
-    ds.SamplesPerPixel = 1
-    ds.PhotometricInterpretation = photometric
-    ds.BitsAllocated = 16
-    ds.BitsStored = 16
-    ds.HighBit = 15
-    ds.PixelRepresentation = 0
-    ds.PixelData = pixels.astype(np.uint16).tobytes()
-
-    buf = io.BytesIO()
-    ds.save_as(buf, enforce_file_format=True)
-    return buf.getvalue()
+    """테스트용 최소 DICOM (공용 도우미 tests/dicom_helpers.py, 장비 종류는 DX)."""
+    return dicom_bytes(pixels, photometric=photometric, modality="DX")
 
 
 def test_unsupported_extension_is_rejected():
@@ -47,16 +19,26 @@ def test_unsupported_extension_is_rejected():
         detect_format("report.pdf")
 
 
-def test_png_becomes_uint8_gray():
-    rgb = np.zeros((4, 5, 3), dtype=np.uint8)
-    image, meta = load_image(_png_bytes(rgb), filename="a.png")
-    assert image.dtype == np.uint8 and image.shape == (4, 5)
-    assert meta["format"] == "png"
+@pytest.mark.parametrize("name", ["a.png", "a.jpg", "a.jpeg"])
+def test_png_and_jpeg_are_rejected(name):
+    """교수님 조건(2026-12-01): DICOM만 사용. PNG·JPEG는 확장자 단계에서 거절한다."""
+    buf = io.BytesIO()
+    Image.fromarray(np.zeros((4, 5), dtype=np.uint8)).save(buf, format="PNG")
+    with pytest.raises(ImageFormatError, match="DICOM 파일만"):
+        load_image(buf.getvalue(), filename=name)
+
+
+def test_png_renamed_to_dcm_is_rejected():
+    """확장자만 .dcm으로 바꾼 PNG도 DICOM으로 읽히지 않아 거절된다."""
+    buf = io.BytesIO()
+    Image.fromarray(np.zeros((4, 5), dtype=np.uint8)).save(buf, format="PNG")
+    with pytest.raises(ImageFormatError, match="읽을 수 없습니다"):
+        load_image(buf.getvalue(), filename="fake.dcm")
 
 
 def test_broken_file_is_rejected():
     with pytest.raises(ImageFormatError, match="읽을 수 없습니다"):
-        load_image(b"not an image", filename="a.png")
+        load_image(b"not an image", filename="a.dcm")
 
 
 def test_dicom_is_scaled_to_0_255():
@@ -82,3 +64,48 @@ def test_first_handles_string_and_multivalue():
     assert _first("40") == 40.0
     assert _first(["40", "400"]) == 40.0
     assert _first(1500) == 1500.0
+
+
+
+# ----- DICOM 메타데이터 -----
+
+def test_metadata_is_read():
+    data = dicom_bytes(shape=(6, 7), modality="CR", body_part="CHEST", view_position="AP",
+                       pixel_spacing=(0.143, 0.143), sop_instance_uid="1.2.3.4")
+    _, meta = load_image(data, filename="a.dcm")
+    assert (meta["modality"], meta["body_part"], meta["view_position"]) == ("CR", "CHEST", "AP")
+    assert meta["pixel_spacing"] == [0.143, 0.143]
+    assert meta["sop_instance_uid"] == "1.2.3.4"
+    assert meta["transfer_syntax"] == "Explicit VR Little Endian"
+    assert (meta["width"], meta["height"], meta["bits_stored"]) == (7, 6, 16)
+
+
+def test_missing_tags_become_empty_or_none():
+    data = dicom_bytes(modality=None, body_part=None, view_position=None, pixel_spacing=None)
+    _, meta = load_image(data, filename="a.dcm")
+    assert (meta["modality"], meta["body_part"], meta["view_position"], meta["pixel_spacing"]) == ("", "", "", None)
+
+
+@pytest.mark.parametrize("modality, body_part, ok", [
+    ("CR", "CHEST", True),
+    ("DX", "THORAX", True),
+    ("DX", "", True),            # 촬영 부위를 안 적는 장비도 있어 통과
+    ("RG", "CHEST", True),       # 일반 방사선 촬영 (pydicom 공개 테스트 영상 RG1_UNCR 등)
+    ("CT", "CHEST", False),      # 흉부라도 CT는 대상 아님
+    ("", "CHEST", False),        # 장비 종류 정보 없음
+    ("CR", "HAND", False),
+])
+def test_check_chest_xray(modality, body_part, ok):
+    meta = {"modality": modality, "body_part": body_part}
+    if ok:
+        check_chest_xray(meta)
+    else:
+        with pytest.raises(ImageFormatError):
+            check_chest_xray(meta)
+
+
+def test_dicom_summary():
+    meta = {"modality": "CR", "body_part": "CHEST", "view_position": "AP",
+            "pixel_spacing": [0.143, 0.143], "width": 1024, "height": 1024}
+    assert dicom_summary(meta) == "CR · CHEST · AP(누워서·앉아서 앞→뒤) · 픽셀 간격 0.143 mm · 1024×1024"
+    assert "정보 없음" in dicom_summary({})              # DICOM만 받기 전 기록도 화면이 깨지지 않음

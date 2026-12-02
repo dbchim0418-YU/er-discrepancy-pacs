@@ -3,13 +3,11 @@
 기준: docs/state_rules.md, 안내문 9쪽(정상 흐름, 권한, 상태·중복, 저장·재현)
 """
 import datetime as dt
-import io
 
-import numpy as np
 import pytest
-from PIL import Image
 
 from core import cases as C
+from tests.dicom_helpers import dicom_bytes
 from tests.fake_firestore import FakeFirestore
 from workflow import actions as A
 from workflow import state as S
@@ -27,10 +25,9 @@ LEFT_LARGE = {"finding": "present", "side": "left", "size": "large"}
 RIGHT_SMALL = {"finding": "present", "side": "right", "size": "small"}
 
 
-def png_bytes():
-    buf = io.BytesIO()
-    Image.fromarray(np.zeros((8, 10), dtype=np.uint8)).save(buf, format="PNG")
-    return buf.getvalue()
+def dicom_image():
+    """흉부 X-ray 가짜 DICOM (CR · CHEST · PA). 이 프로젝트는 DICOM만 받는다."""
+    return dicom_bytes(shape=(8, 10))
 
 
 @pytest.fixture
@@ -45,7 +42,7 @@ def db():
 def case_id(db, tmp_path):
     """영상 1장이 있는 접수 상태 케이스 (모의 ID는 테스트용 9로 시작)"""
     case = C.create_case(db, ER, "MOCK-9001", C.now_utc() - dt.timedelta(hours=1))
-    C.add_image(db, ER, case["case_id"], png_bytes(), "chest.png", storage_root=tmp_path)
+    C.add_image(db, ER, case["case_id"], dicom_image(), "chest.dcm", storage_root=tmp_path)
     return case["case_id"]
 
 

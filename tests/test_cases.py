@@ -1,12 +1,11 @@
 import datetime as dt
-import io
 
-import numpy as np
 import pytest
-from PIL import Image
 
 from core import cases as C
+from core.image_io import ImageFormatError
 from core.storage import StorageError
+from tests.dicom_helpers import dicom_bytes
 from tests.fake_firestore import FakeFirestore
 
 UTC = dt.timezone.utc
@@ -21,10 +20,9 @@ def OK(case):
     """규칙 검사를 통과시키는 check (상태 변경 자체를 시험할 때)."""
     return None
 
-def png_bytes(h=8, w=10):
-    buf = io.BytesIO()
-    Image.fromarray(np.zeros((h, w), dtype=np.uint8)).save(buf, format="PNG")
-    return buf.getvalue()
+def dicom_image(h=8, w=10):
+    """흉부 X-ray 가짜 DICOM (CR · CHEST · PA). 이 프로젝트는 DICOM만 받는다."""
+    return dicom_bytes(shape=(h, w))
 
 
 @pytest.fixture
@@ -146,23 +144,63 @@ def test_get_missing_case(db):
 
 def test_add_image_saves_file_record_and_count(db, tmp_path):
     C.create_case(db, ER, "MOCK-0001", VISIT)
-    img = C.add_image(db, ER, "C-0001", png_bytes(), "chest.png", storage_root=tmp_path)
+    img = C.add_image(db, ER, "C-0001", dicom_image(), "chest.dcm", storage_root=tmp_path)
 
     assert (tmp_path / img["path"]).exists()
-    assert img["path"] == f"originals/C-0001/{img['image_id']}.png"
-    assert (img["format"], img["width"], img["height"]) == ("png", 10, 8)
+    assert img["path"] == f"originals/C-0001/{img['image_id']}.dcm"
+    assert (img["format"], img["width"], img["height"]) == ("dicom", 10, 8)
+    assert (img["modality"], img["body_part"], img["view_position"]) == ("CR", "CHEST", "PA")
+    assert img["pixel_spacing"] == [0.14, 0.14] and img["sop_instance_uid"]
     assert C.get_case(db, "C-0001")["image_count"] == 1
     assert [i["image_id"] for i in C.list_images(db, "C-0001")] == [img["image_id"]]
 
-    C.add_image(db, ER, "C-0001", png_bytes(), "chest2.png", storage_root=tmp_path)
+    C.add_image(db, ER, "C-0001", dicom_image(), "chest2.dcm", storage_root=tmp_path)
     assert C.get_case(db, "C-0001")["image_count"] == 2
+
+
+def test_non_chest_xray_is_rejected_before_saving(db, tmp_path):
+    C.create_case(db, ER, "MOCK-0001", VISIT)
+    with pytest.raises(ImageFormatError, match="흉부 X-ray"):
+        C.add_image(db, ER, "C-0001", dicom_bytes(modality="CT"), "ct.dcm", storage_root=tmp_path)
+    assert not any(tmp_path.rglob("*.dcm"))
+    assert C.get_case(db, "C-0001")["image_count"] == 0
+
+
+def test_png_upload_is_rejected(db, tmp_path):
+    C.create_case(db, ER, "MOCK-0001", VISIT)
+    with pytest.raises(ImageFormatError, match="DICOM 파일만"):
+        C.add_image(db, ER, "C-0001", b"\x89PNG...", "chest.png", storage_root=tmp_path)
+    assert not any(tmp_path.iterdir())
+
+
+def test_same_dicom_twice_in_same_case_is_rejected(db, tmp_path):
+    C.create_case(db, ER, "MOCK-0001", VISIT)
+    data = dicom_bytes(sop_instance_uid="1.2.3.99")
+    C.add_image(db, ER, "C-0001", data, "a.dcm", storage_root=tmp_path)
+    with pytest.raises(C.DuplicateImageError, match="이 케이스에 이미"):
+        C.add_image(db, ER, "C-0001", data, "a.dcm", storage_root=tmp_path)
+    assert len(list(tmp_path.rglob("*.dcm"))) == 1
+    assert C.get_case(db, "C-0001")["image_count"] == 1
+
+
+def test_same_dicom_in_other_case_is_allowed_with_warning(db, tmp_path):
+    """시연·실험은 같은 샘플을 여러 모의 케이스에 쓰므로 막지 않고 경고만 (DB에는 경고 저장 안 함)."""
+    C.create_case(db, ER, "MOCK-0001", VISIT)
+    C.create_case(db, ER, "MOCK-0002", VISIT)
+    data = dicom_bytes(sop_instance_uid="1.2.3.99")
+    first = C.add_image(db, ER, "C-0001", data, "a.dcm", storage_root=tmp_path)
+    second = C.add_image(db, ER, "C-0002", data, "a.dcm", storage_root=tmp_path)
+    assert "warning" not in first
+    assert "C-0001" in second["warning"]
+    assert "warning" not in C.list_images(db, "C-0002")[0]
+    assert C.get_case(db, "C-0002")["image_count"] == 1
 
 
 def test_broken_file_is_rejected_before_saving(db, tmp_path):
     C.create_case(db, ER, "MOCK-0001", VISIT)
     with pytest.raises(ValueError):
-        C.add_image(db, ER, "C-0001", b"not an image", "x.png", storage_root=tmp_path)
-    assert not any(tmp_path.rglob("*.png"))
+        C.add_image(db, ER, "C-0001", b"not an image", "x.dcm", storage_root=tmp_path)
+    assert not any(tmp_path.rglob("*.dcm"))
     assert C.get_case(db, "C-0001")["image_count"] == 0
 
 
@@ -170,8 +208,8 @@ def test_db_failure_removes_saved_file(db, tmp_path):
     C.create_case(db, ER, "MOCK-0001", VISIT)
     db.fail_next_commit = True
     with pytest.raises(StorageError):
-        C.add_image(db, ER, "C-0001", png_bytes(), "chest.png", storage_root=tmp_path)
-    assert not any(tmp_path.rglob("*.png"))
+        C.add_image(db, ER, "C-0001", dicom_image(), "chest.dcm", storage_root=tmp_path)
+    assert not any(tmp_path.rglob("*.dcm"))
     assert C.get_case(db, "C-0001")["image_count"] == 0
 
 
@@ -179,14 +217,14 @@ def test_no_image_upload_after_prelim(db, tmp_path):
     C.create_case(db, ER, "MOCK-0001", VISIT)
     C.update_case_state(db, "C-0001", "RECEIVED", "PRELIM_DONE", "er1", "예비 판독 완료", check=OK)
     with pytest.raises(C.TransitionError, match="예비 판독 전까지만"):
-        C.add_image(db, ER, "C-0001", png_bytes(), "late.png", storage_root=tmp_path)
-    assert not any(tmp_path.rglob("*.png"))
+        C.add_image(db, ER, "C-0001", dicom_image(), "late.dcm", storage_root=tmp_path)
+    assert not any(tmp_path.rglob("*.dcm"))
 
 
 def test_image_to_missing_case_is_rejected(db, tmp_path):
     with pytest.raises(C.NotFoundError):
-        C.add_image(db, ER, "C-0404", png_bytes(), "x.png", storage_root=tmp_path)
-    assert not any(tmp_path.rglob("*.png"))
+        C.add_image(db, ER, "C-0404", dicom_image(), "x.dcm", storage_root=tmp_path)
+    assert not any(tmp_path.rglob("*.dcm"))
 
 
 def test_state_changed_after_precheck_still_blocked_in_transaction(db, tmp_path, monkeypatch):
@@ -201,9 +239,9 @@ def test_state_changed_after_precheck_still_blocked_in_transaction(db, tmp_path,
 
     monkeypatch.setattr(C, "get_case", get_case_then_finish_prelim)
     with pytest.raises(StorageError) as exc:
-        C.add_image(db, ER, "C-0001", png_bytes(), "race.png", storage_root=tmp_path)
+        C.add_image(db, ER, "C-0001", dicom_image(), "race.dcm", storage_root=tmp_path)
     assert isinstance(exc.value.__cause__, C.TransitionError)
-    assert not any(tmp_path.rglob("*.png"))
+    assert not any(tmp_path.rglob("*.dcm"))
 
 
 # ----- 상태 변경 -----

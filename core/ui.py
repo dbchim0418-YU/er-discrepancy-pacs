@@ -26,3 +26,22 @@ def grade_cell_style(label: str) -> str:
 def overdue_cell_style(text: str) -> str:
     """표의 '재연락 기한' 칸 스타일. 'N시간 초과'면 빨간 굵은 글자."""
     return f"color:{RED};font-weight:600" if text.endswith("초과") else ""
+
+
+VIEW_LABELS = {"PA": "PA(서서 뒤→앞)", "AP": "AP(누워서·앉아서 앞→뒤)", "LL": "측면", "LATERAL": "측면"}
+
+
+def dicom_summary(meta: dict) -> str:
+    """DICOM 메타데이터 한 줄 요약. images 문서나 load_image()의 meta를 그대로 넣는다.
+
+    예: "CR · CHEST · PA(서서 뒤→앞) · 픽셀 간격 0.143 mm · 1024×1024"
+    응급실은 누워서 찍는 AP가 많고, AP는 PA보다 심장·종격동이 커 보이는 등 판독 조건이 달라 함께 보여준다.
+    """
+    parts = [meta.get("modality") or "?", meta.get("body_part") or "부위 정보 없음"]
+    view = meta.get("view_position")
+    parts.append(VIEW_LABELS.get(view, view) if view else "촬영 방향 정보 없음")
+    spacing = meta.get("pixel_spacing")
+    parts.append(f"픽셀 간격 {spacing[0]:.3f} mm" if spacing else "픽셀 간격 정보 없음")
+    if meta.get("width") and meta.get("height"):
+        parts.append(f"{meta['width']}×{meta['height']}")
+    return " · ".join(parts)
