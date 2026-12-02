@@ -4,6 +4,7 @@ import datetime as dt
 import pytest
 
 from core import cases as C
+from tests.dicom_helpers import dicom_bytes
 from tests.fake_firestore import FakeFirestore
 from workflow import actions as A
 from workflow import ai_check as AIC
@@ -124,18 +125,8 @@ def db(tmp_path):
     d = FakeFirestore()
     d.put("users/er1", {"name": "응급의1", "role": "er"})
     C.create_case(d, ER, "MOCK-9001", C.now_utc() - dt.timedelta(hours=1), "흉통")
-    C.add_image(d, ER, "C-0001", _png(), "chest.png", storage_root=tmp_path)
+    C.add_image(d, ER, "C-0001", dicom_bytes(), "chest.dcm", storage_root=tmp_path)
     return d
-
-
-def _png():
-    import io
-
-    import numpy as np
-    from PIL import Image
-    buf = io.BytesIO()
-    Image.fromarray(np.zeros((8, 8), dtype=np.uint8)).save(buf, format="PNG")
-    return buf.getvalue()
 
 
 def _record(score, warned):
