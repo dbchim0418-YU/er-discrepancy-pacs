@@ -9,6 +9,7 @@
 - 통계: imaging.roi.compare_roi()        → ROI 안 전·후·차이
 - 이력: imaging.history.save_processing() / get_processing_history()
 - AI: imaging.ai.predict_pneumothorax()  → 원본 영상의 기흉 점수(보조 판정, 분류 task)
+       imaging.ai_store.get_or_predict()  → 영상마다 한 번만 계산해 Firestore에 저장하고 재사용
 세션 키 접두어: proc_, roi_
 """
 import pandas as pd
@@ -21,6 +22,7 @@ from core.image_io import SUPPORTED_FORMATS, ImageFormatError, load_image, to_pn
 from core.storage import StorageError, read_file
 from core.viewer import show_image
 from imaging import ai as AI
+from imaging import ai_store
 from imaging import history as H
 from imaging.algorithms import ALGORITHMS, MAX_STEPS, PARAM_SPECS, PRESETS, describe_steps, run_steps
 from imaging.roi import compare_roi, validate_roi
@@ -55,9 +57,10 @@ def load_cached(data: bytes, name: str):
     return load_image(data, name)
 
 
-@st.cache_data(show_spinner="AI 판정 중… (처음 한 번은 모델을 불러오느라 몇 초 걸립니다)", max_entries=16)
-def ai_cached(image):
-    return AI.predict_pneumothorax(image)
+@st.cache_data(show_spinner="AI 판정 중… (처음 보는 영상은 서버에서 10초쯤 걸리고, 그다음부터는 저장된 결과를 씁니다)", max_entries=16)
+def ai_cached(_db, image):
+    # 같은 영상은 Firestore ai_predictions에 저장된 결과를 쓴다 (서버에서 한 장 약 11초라서, imaging/ai_store.py)
+    return ai_store.get_or_predict(_db, image)
 
 
 @st.cache_data(show_spinner="처리 중…", max_entries=8)
@@ -282,12 +285,12 @@ if meta.get("window"):
 st.caption(" · ".join(s for s in info if s))
 
 
-def ai_section(image) -> None:
+def ai_section(db, image) -> None:
     """AI 기흉 판정(보조). 강조 보기 결과가 아니라 '원본' 영상에 대해 한 번 판정한다."""
     with st.container(border=True):
         st.markdown("**AI 기흉 판정 (보조)** · 원본 영상 기준")
         try:
-            r = ai_cached(image)
+            r = ai_cached(db, image)
         except AI.AIUnavailable as exc:
             st.info(f"{exc} 영상 처리 기능은 그대로 쓸 수 있습니다.")
             return
@@ -303,10 +306,11 @@ def ai_section(image) -> None:
             st.caption(
                 f"{AI.MODEL_NAME} · 출처 {AI.MODEL_SOURCE}. 진단이 아니라 놓친 소견을 다시 보게 하는 보조 경고입니다. "
                 "정상을 의심으로 보거나 기흉을 놓칠 수 있고, 위치는 알려주지 않습니다."
+                + (" · 저장된 판정 결과" if r.get("cached") else "")
             )
 
 
-ai_section(image)
+ai_section(db, image)
 
 controls, viewer = st.columns([1, 2.6], gap="large")
 
