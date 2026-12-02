@@ -4,6 +4,7 @@ import json
 import pytest
 
 from core import cases as C
+from core.image_io import check_chest_xray, load_image
 from scripts import seed_experiment as SE
 from tests.fake_firestore import FakeFirestore
 from workflow import actions as A
@@ -41,9 +42,12 @@ def test_patient_ids():
         SE.patient_id("C", 1)
 
 
-def test_mock_image_is_png_and_same_for_same_seed():
-    assert SE.mock_chest_png(1, 64)[:8] == b"\x89PNG\r\n\x1a\n"
-    assert SE.mock_chest_png(1, 64) == SE.mock_chest_png(1, 64)
+def test_mock_image_is_chest_xray_dicom_and_same_pixels_for_same_seed():
+    a, meta = load_image(SE.mock_chest_dicom(1, 64), "a.dcm")
+    check_chest_xray(meta)                                   # 업로드 검사를 통과하는 흉부 X-ray(CR)
+    assert (meta["modality"], a.shape) == ("CR", (64, 64))
+    b, _ = load_image(SE.mock_chest_dicom(1, 64), "b.dcm")
+    assert (a == b).all()
 
 
 def test_create_dry_run_writes_nothing(db, tmp_path):

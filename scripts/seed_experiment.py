@@ -5,7 +5,8 @@
 1단계 create (서버에서, 채민)
   빈 케이스와 영상만 만든다. 케이스 내용(소견)은 없다.
   영상 파일은 앱을 실행하는 컴퓨터에 저장되므로 반드시 JCloud 서버에서 실행한다.
-  영상은 이 스크립트가 만든 모의 흉부 그림(PNG)이라 데이터 파일이 필요 없다.
+  영상은 이 스크립트가 만든 모의 흉부 그림을 DICOM(CR, CHEST, PA)으로 감싼 것이라 데이터 파일이 필요 없다.
+  (DICOM만 받는다: 12/1 교수님 조건, PR #52. scripts/mock_dicom.py 사용)
 
     python scripts/seed_experiment.py create            # 무엇을 만들지 보여주기만 함
     python scripts/seed_experiment.py create --yes      # 실제로 만듦
@@ -26,7 +27,6 @@
 from __future__ import annotations
 
 import argparse
-import io
 import json
 import sys
 from pathlib import Path
@@ -34,9 +34,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # 프로젝트 폴더(core/, workflow/)를 불러올 수 있게
 
 import numpy as np  # noqa: E402
-from PIL import Image  # noqa: E402
 
 from core import cases as C  # noqa: E402
+from scripts.mock_dicom import dicom_bytes  # noqa: E402
 from workflow import actions as A  # noqa: E402
 from workflow import state as S  # noqa: E402
 
@@ -52,8 +52,11 @@ def patient_id(set_name: str, no: int) -> str:
     return f"MOCK-{SETS[set_name] + no}"
 
 
-def mock_chest_png(seed: int, size: int = 512) -> bytes:
-    """모의 흉부 그림 (폐 두 개, 가운데 종격동, 갈비뼈 줄무늬, 잡음). 실제 환자 영상이 아니다."""
+def mock_chest_dicom(seed: int, size: int = 512) -> bytes:
+    """모의 흉부 그림 (폐 두 개, 가운데 종격동, 갈비뼈 줄무늬, 잡음)을 DICOM으로. 실제 환자 영상이 아니다.
+
+    같은 seed면 픽셀은 같고, 영상 고유번호(SOPInstanceUID)는 매번 새로 만든다.
+    """
     rng = np.random.default_rng(seed)
     y, x = np.mgrid[0:size, 0:size]
     c = size / 2
@@ -65,9 +68,7 @@ def mock_chest_png(seed: int, size: int = 512) -> bytes:
         row = size * 0.23 + k * size * 0.12
         img += 40 * np.exp(-((y - row - 0.15 * np.abs(x - c)) / 6) ** 2) * (np.abs(x - c) > size * 0.08)
     img += rng.normal(0, 4, (size, size))
-    buf = io.BytesIO()
-    Image.fromarray(np.clip(img, 0, 255).astype(np.uint8)).save(buf, format="PNG")
-    return buf.getvalue()
+    return dicom_bytes(np.clip(img, 0, 255).astype(np.uint16))
 
 
 def find_users(db) -> dict:
@@ -107,7 +108,7 @@ def create_sets(db, er: dict, yes: bool, storage_root=None) -> list[str]:
                 log.append(f"{pid}: 만들 예정 (영상 1장)")
                 continue
             case = C.create_case(db, er, pid, visit, CHIEF_COMPLAINT)
-            C.add_image(db, er, case["case_id"], mock_chest_png(SETS[set_name] + no), f"{pid}.png",
+            C.add_image(db, er, case["case_id"], mock_chest_dicom(SETS[set_name] + no), f"{pid}.dcm",
                         storage_root=storage_root)
             log.append(f"{pid}: {case['case_id']} 만듦 (영상 1장)")
     return log
