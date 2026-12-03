@@ -46,6 +46,7 @@ def test_report_collects_whole_story(db):
 
     assert (r["case_id"], r["patient_id"], r["state"], r["radiologist"]) == ("C-0001", "MOCK-9001", "재연락 완료", "판독의1")
     assert r["images"][0]["filename"] == "chest.dcm" and r["images"][0]["size"] == "10×8"
+    assert r["images"][0]["dicom"] == "CR · CHEST · PA(서서 뒤→앞) · 픽셀 간격 0.140 mm · 10×8"
     assert (r["prelim"]["text"], r["prelim"]["memo"], r["prelim"]["author"]) == ("없음", "이상 없어 보임", "응급의1")
     assert (r["final"]["text"], r["final"]["author"]) == ("있음 · 좌 · 작음", "판독의1")
     j = r["judgement"]
@@ -61,7 +62,7 @@ def test_report_collects_whole_story(db):
 def test_markdown_has_all_sections(db):
     run_major_case(db)
     md = R.report_markdown(R.load_case_report(db, "C-0001", processing_loader=NO_PROCESSING))
-    for text in ["# 케이스 요약 리포트: C-0001", "교육용", "## 영상", "## 예비 소견", "## 최종 판독",
+    for text in ["# 케이스 요약 리포트: C-0001", "교육용", "## 영상", "| DICOM 정보 |", "CR · CHEST · PA", "## 예비 소견", "## 최종 판독",
                  "**중대 불일치**", "### 재연락", "| 부재 |", "## 영상처리 이력", "## 상태 변경 이력", "시스템"]:
         assert text in md, text
 
