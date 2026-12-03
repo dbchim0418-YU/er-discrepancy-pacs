@@ -78,9 +78,9 @@ def test_model_is_loaded_once():
 
 
 @needs_model
-@pytest.mark.parametrize("raw, flag", [(0.04996, True), (0.04994, False), (0.05, True)])
+@pytest.mark.parametrize("raw, flag", [(0.0496, True), (0.0494, False), (0.05, True)])
 def test_flag_uses_rounded_score(monkeypatch, raw, flag):
-    """화면에 보이는 점수(소수 4자리)와 경고가 항상 맞는다: 0.04996 → 0.05 → 경고 (#51 리뷰, 예찬)."""
+    """화면에 보이는 점수(소수 3자리)와 경고가 항상 맞는다: 0.0496 → 0.050 → 경고 (#51 리뷰 예찬, #56 리뷰 채민)."""
     import torch
 
     class FakeModel:
