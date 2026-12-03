@@ -92,8 +92,12 @@ def get_latest_discrepancy(db, case: dict) -> Optional[dict]:
 # 예비 소견 (응급의)
 # ======================================================================
 
-def save_prelim(db, user: dict, case_id: str, expected_state: str, reading: dict, memo: str = "") -> dict:
+def save_prelim(db, user: dict, case_id: str, expected_state: str, reading: dict, memo: str = "",
+                ai_check: Optional[dict] = None) -> dict:
     """예비 소견 저장. 바뀐(또는 그대로인) 케이스 문서를 돌려준다.
+
+    ai_check  workflow.ai_check.ai_check_record()가 만든 AI 확인 기록. 있으면 예비 판독 기록에 함께 남긴다
+              (가장 최근 저장 때의 확인 결과). AI는 참고용이라 저장 여부에는 영향이 없다.
 
     - 접수(RECEIVED): 새로 저장하고 예비 판독 완료(PRELIM_DONE)로 넘긴다.
     - 예비 판독 완료(PRELIM_DONE): 최종 판독 시작 전까지는 수정할 수 있다(이력 남음). 상태는 그대로.
@@ -113,7 +117,7 @@ def save_prelim(db, user: dict, case_id: str, expected_state: str, reading: dict
             doc = build_reading_doc(case_id, PRELIM, reading, user, now, memo)
         else:  # 전에 상태 변경만 실패해 임시 저장된 소견이 있으면 이어서 수정
             doc = _revise_or_keep(existing, reading, user, now, memo)
-        _put_reading(db, case_id, PRELIM, doc)
+        _put_reading(db, case_id, PRELIM, _with_ai_check(doc, ai_check))
         return C.update_case_state(
             db, case_id, RECEIVED, PRELIM_DONE, user["uid"], "예비 판독 완료",
             check=lambda c: check_transition(c, PRELIM_DONE, user, payload),
@@ -123,7 +127,7 @@ def save_prelim(db, user: dict, case_id: str, expected_state: str, reading: dict
         if existing is None:
             raise C.NotFoundError("예비 소견 기록이 없습니다. 관리자에게 알려주세요.")
         doc = revise_reading_doc(existing, reading, user, now, memo)   # 응급의만, 바뀐 내용이 없으면 거절
-        _put_reading(db, case_id, PRELIM, doc)
+        _put_reading(db, case_id, PRELIM, _with_ai_check(doc, ai_check))
         return case
 
     raise C.TransitionError(
@@ -345,6 +349,11 @@ def _put_discrepancy(db, doc: Optional[dict]) -> Optional[str]:
     ref = db.collection(DISCREPANCIES).document()
     ref.set(doc)
     return ref.id
+
+
+def _with_ai_check(doc: dict, ai_check: Optional[dict]) -> dict:
+    """AI 확인 기록이 있으면 붙인다. 없으면(AI를 돌리지 않음) 이전 기록을 그대로 둔다."""
+    return doc if ai_check is None else {**doc, "ai_check": dict(ai_check)}
 
 
 def _revise_or_keep(existing: dict, reading: dict, user: dict, now: dt.datetime, memo: str) -> dict:

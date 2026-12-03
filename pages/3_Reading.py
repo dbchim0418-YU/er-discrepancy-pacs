@@ -13,6 +13,7 @@ from core.image_io import ImageFormatError, load_image
 from core.storage import read_file
 from core.viewer import show_image
 from workflow import actions as A
+from workflow import ai_check as AIC
 from workflow import report as R
 from workflow import state as S
 from workflow.readings import FINAL, PRELIM
@@ -101,6 +102,51 @@ def reading_input(prefix: str, default=None) -> dict:
         reading["size"] = st.radio("크기", sizes, format_func=SIZE_LABELS.get, horizontal=True,
                                    index=sizes.index(size_default), key=f"{prefix}_size")
     return reading
+
+
+def ai_summary(case_id: str, images: list[dict]) -> dict:
+    """케이스 영상의 AI 기흉 확인 결과 (주연 imaging/ai.py). 같은 영상은 세션 안에서 다시 돌리지 않는다."""
+    cache = st.session_state.setdefault("read_ai_cache", {})
+    key = f"{case_id}:" + ",".join(i["image_id"] for i in images)
+    if key not in cache:
+        predictor = AIC.default_predictor(db)
+        arrays = []
+        if predictor is not None:
+            for i in images:
+                try:
+                    arrays.append((i["image_id"], load_image(read_file(i["path"]), i["filename"])[0]))
+                except (FileNotFoundError, ImageFormatError):
+                    continue   # 파일이 없는 영상은 빼고 확인 (영상 칸에 이미 오류 안내)
+        with st.spinner("AI가 영상을 확인하는 중... (영상마다 처음 한 번은 서버에서 10초쯤 걸립니다)"):
+            cache[key] = AIC.check_images(arrays, predictor)
+    return cache[key]
+
+
+def prelim_ai_check(case_id: str, reading: dict, images: list[dict]):
+    """예비 소견 입력 중 AI 보조 확인. "없음"인데 AI 점수가 높으면 경고한다 (저장은 막지 않음).
+
+    돌려주는 값: 저장할 때 ai_check_record()에 넘길 (요약, 경고를 보여 줬는지). 영상이 없으면 (None, False).
+    경고를 한 번이라도 보여 줬으면 소견을 바꿔 저장해도 '경고 표시'로 남는다 → AI가 잡은 사례를 셀 수 있다.
+    """
+    if not images:
+        return None, False
+    summary = ai_summary(case_id, images)
+    warned_key = f"read_ai_warned_{case_id}"
+    if AIC.should_warn(reading, summary):
+        st.session_state[warned_key] = True
+        st.warning(AIC.warning_text(summary))
+    elif not summary["available"]:
+        st.caption(f"AI 보조 확인 사용 불가: {summary['error']}")
+    else:
+        st.caption(f"AI 보조 확인: 기흉 {AIC.score_text(summary['score'], summary['threshold'])} · 참고용 (확률 아님)")
+    return summary, bool(st.session_state.get(warned_key))
+
+
+def save_prelim_with_ai(case_id: str, state: str, reading: dict, memo: str, ai, success: str) -> None:
+    summary, warned = ai
+    record = AIC.ai_check_record(summary, warned, C.now_utc())
+    st.session_state.pop(f"read_ai_warned_{case_id}", None)   # 다음 입력은 새로 센다
+    run_action(A.save_prelim, case_id, state, reading, memo, record, success=success)
 
 
 # ----- 업무 목록 -----
@@ -203,11 +249,15 @@ with right:
 
     if role == "er" and state == S.RECEIVED:
         new_prelim = reading_input("read_prelim", prelim)
+        ai = prelim_ai_check(case_id, new_prelim, images)
         memo = st.text_input("메모 (선택)", key="read_prelim_memo")
         if st.button("예비 판독 완료", type="primary", key="read_prelim_submit"):
-            run_action(A.save_prelim, case_id, state, new_prelim, memo, success="예비 판독을 완료했습니다.")
+            save_prelim_with_ai(case_id, state, new_prelim, memo, ai, success="예비 판독을 완료했습니다.")
     elif role == "er" and state == S.PRELIM_DONE:
         with st.expander("예비 소견 수정 (최종 판독 시작 전까지)"):
+            # 경고는 처음 저장할 때 이미 보여 줬다. 접힌 칸도 Streamlit이 실행하므로 여기서는 AI를 다시 돌리지 않고
+            # 저장된 결과만 보여 준다 (서버에서 한 장 11초, PR #49 리뷰). 수정 저장해도 AI 기록은 그대로 남는다.
+            st.caption(f"AI 보조 확인(처음 저장 때): {AIC.ai_check_text((prelim or {}).get('ai_check'))}")
             new_prelim = reading_input("read_prelim_edit", prelim)
             memo = st.text_input("메모", value=(prelim or {}).get("memo", ""), key="read_prelim_edit_memo")
             if st.button("수정 저장", key="read_prelim_edit_submit"):
