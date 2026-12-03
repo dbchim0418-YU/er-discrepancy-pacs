@@ -29,6 +29,7 @@ cases/{case_id}                     채민  케이스
   └ history/{자동ID}                 예찬  상태 변경 이력
 images/{image_id}                   채민  영상 파일 정보 (파일은 서버 디스크)
 processing/{processing_id}          주연  강조 보기 처리 이력
+ai_predictions/{모델-버전-영상해시}   주연  AI 기흉 판정 결과 (영상마다 한 번 계산해 재사용)
 readings/{case_id}_{prelim|final}  예찬  예비·최종 소견 (케이스마다 하나씩)
 discrepancies/{자동ID}               예찬  불일치 판정 기록 (판정할 때마다 새 문서)
 counters/cases                      채민  케이스 번호 카운터
@@ -162,6 +163,26 @@ counters/cases                      채민  케이스 번호 카운터
 - 조회: `get_processing_history(db, image_id)` → 최신순. `image_id` 한 조건으로만 거르고 정렬은 파이썬에서 해서 복합 색인이 필요 없다.
 - 저장 순서: 결과 파일 → DB 기록. DB 기록이 실패하면 파일을 지운다(`save_with_record`).
 - 예찬 요약 리포트(`workflow/report.py`)가 `steps`·`roi`·`stats`·`created_by`·`created_at`을 읽어 처리 이력 칸을 채운다.
+
+### `ai_predictions/{model}-v{version}-{image_hash 앞 32자}` (주연, `imaging/ai_store.py`)
+
+AI 기흉 판정 결과를 영상마다 **한 번만** 계산해 저장하고 재사용한다. JCloud(2코어)에서 ResNet50-512 한 장이 약 10.8초라서, 영상처리 화면과 판독 화면 경고가 같은 결과를 바로 쓰게 한다.
+
+| 필드 | 타입 | 예시 | 설명 |
+| --- | --- | --- | --- |
+| `score` | number | `0.0803` | 기흉 점수 0~1 (`predict_pneumothorax()` 결과) |
+| `flag` | bool | `true` | `score >= threshold` → "기흉 의심, 다시 확인" |
+| `threshold` | number | `0.05` | 경고 기준 (`experiments/ai_threshold.py`) |
+| `model` | string | `resnet50-res512-all` | 가중치 이름 |
+| `version` | string | `"1"` | `imaging/ai.py`의 `VERSION`. 모델·전처리·기준이 바뀌면 올림 → 문서 ID가 바뀌어 옛 결과를 안 씀 |
+| `source` | string | `https://github.com/mlmed/torchxrayvision (Apache-2.0)` | 모델 출처 |
+| `image_hash` | string | 64자리 | `load_image()` 결과 픽셀의 SHA-256. 같은 영상이면 같은 값 |
+| `image_shape` | array | `[1024, 1024]` | [높이, 너비] |
+| `created_at` | timestamp | | 처음 계산한 시각, UTC (공통 규칙) |
+
+- `image_id`가 아니라 **픽셀 해시**로 찾는다 → 케이스 영상이든 직접 올린 파일이든 같은 방식이고, 함수 모양 `predictor(image)`를 그대로 쓸 수 있다.
+- 쓰는 곳: `get_or_predict(db, image)` (영상처리 화면), `stored_predictor(db)` (예찬 `workflow/ai_check.py`의 `check_images(images, predictor)`에 넣음)
+- DB 읽기·쓰기가 실패해도 판정은 계산해서 보여 준다(느려질 뿐). 사람이 쓰는 기록이 아니라서 `created_by`는 없다.
 
 ---
 
