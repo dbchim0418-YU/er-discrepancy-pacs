@@ -17,6 +17,7 @@ import inspect
 from typing import Callable, Optional
 
 from core import cases as C
+from core.ui import dicom_summary
 from workflow import actions as A
 from workflow.ai_check import ai_check_text
 from workflow.readings import FINAL, PRELIM
@@ -154,7 +155,8 @@ def build_case_report(
         "radiologist": who(case.get("assigned_radiologist_uid")) if case.get("assigned_radiologist_uid") else "미배정",
         "generated_at": fmt_time(now),
         "images": [{"filename": i.get("filename", "-"), "size": f"{i.get('width', '?')}×{i.get('height', '?')}",
-                    "format": i.get("format", "-"), "uploaded_at": fmt_time(i.get("uploaded_at"))} for i in images],
+                    "format": i.get("format", "-"), "dicom": dicom_summary(i),
+                    "uploaded_at": fmt_time(i.get("uploaded_at"))} for i in images],
         "prelim": reading_block(prelim),
         "final": reading_block(final),
         "judgement": judgement,
@@ -253,9 +255,9 @@ def report_markdown(r: dict) -> str:
         "",
     ]
     if r["images"]:
-        out += ["| 파일 | 크기 | 형식 | 등록(한국) |", "| --- | --- | --- | --- |"]
-        out += [f"| {cell(i['filename'])} | {cell(i['size'])} | {cell(i['format'])} | {cell(i['uploaded_at'])} |"
-                for i in r["images"]]
+        # DICOM만 받으므로 형식 대신 판독 조건(PA/AP, 픽셀 간격 등)을 보여 준다 (#52, core.ui.dicom_summary)
+        out += ["| 파일 | DICOM 정보 | 등록(한국) |", "| --- | --- | --- |"]
+        out += [f"| {cell(i['filename'])} | {cell(i['dicom'])} | {cell(i['uploaded_at'])} |" for i in r["images"]]
     else:
         out.append("등록된 영상 없음")
 
