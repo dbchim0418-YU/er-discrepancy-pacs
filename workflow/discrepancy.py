@@ -235,6 +235,28 @@ def record_callback(doc: dict, result: str, user: Optional[dict], now: dt.dateti
     return new_doc
 
 
+CALLBACK_RESULT_LABELS = {"reached": "연락 완료", "no_answer": "부재", "revisit": "재내원 예약"}
+NOT_REACHED = "아직 연락 안 됨"
+
+
+def callback_progress(doc: Optional[dict]) -> str:
+    """재연락 진행 상황 한 줄. 검증 실험(12/4)에서 '재연락 필요'인데 부재 기록이 있으면 '연락함'으로
+    착각하는 일이 있어서(검토자 의견), 아직 연락이 안 됐다는 것을 문구로 분명히 보여 준다.
+
+    예: "부재 2회 · 아직 연락 안 됨" / "연락 기록 없음 · 아직 연락 안 됨" / "연락 완료" / "재연락 대상 아님 (경미)"
+    """
+    if not doc:
+        return "-"
+    if doc.get("grade") != GRADE_MAJOR:
+        return "재연락 대상 아님 (경미)"
+    attempts = doc.get("callback_attempts") or []
+    done = [a for a in attempts if a.get("result") in CALLBACK_DONE_RESULTS]
+    if done:
+        return CALLBACK_RESULT_LABELS.get(done[-1]["result"], done[-1]["result"])
+    misses = sum(1 for a in attempts if a.get("result") == "no_answer")
+    return f"부재 {misses}회 · {NOT_REACHED}" if misses else f"연락 기록 없음 · {NOT_REACHED}"
+
+
 def record_review_memo(doc: dict, memo: str, user: Optional[dict], now: dt.datetime) -> dict:
     """경미 불일치에 응급의 확인 메모를 남긴 새 문서. 케이스는 NEEDS_REVIEW → CLOSED로 넘긴다."""
     user = require_role("er", user=user)

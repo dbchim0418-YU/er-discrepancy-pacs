@@ -9,6 +9,7 @@ from workflow.discrepancy import (
     CALLBACK_PENDING,
     build_discrepancy_doc,
     callback_due_at,
+    callback_progress,
     case_summary_fields,
     is_overdue,
     judgement_of,
@@ -169,3 +170,18 @@ def test_overdue():
     done = record_callback(doc, "reached", ER, T0 + dt.timedelta(hours=1))
     assert not is_overdue(done, T0 + dt.timedelta(days=3))      # 완료됐으면 기한이 지나도 초과 아님
     assert not is_overdue(minor(), T0 + dt.timedelta(days=3))   # 경미는 기한 없음
+
+
+# ----- 재연락 진행 문구 (검증 실험 12/4: 부재를 '연락함'으로 착각) -----
+
+def test_callback_progress_text():
+    later = T0 + dt.timedelta(hours=1)
+    assert callback_progress(major()) == "연락 기록 없음 · 아직 연락 안 됨"
+    once = record_callback(major(), "no_answer", ER, later)
+    assert callback_progress(once) == "부재 1회 · 아직 연락 안 됨"
+    twice = record_callback(once, "no_answer", ER, later)
+    assert callback_progress(twice) == "부재 2회 · 아직 연락 안 됨"
+    assert callback_progress(record_callback(twice, "revisit", ER, later)) == "재내원 예약"
+    assert callback_progress(record_callback(major(), "reached", ER, later)) == "연락 완료"
+    assert callback_progress(minor()) == "재연락 대상 아님 (경미)"
+    assert callback_progress(None) == "-"

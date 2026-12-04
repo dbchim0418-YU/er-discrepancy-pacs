@@ -12,6 +12,7 @@ from core.db import get_db
 from core.ui import overdue_cell_style
 from workflow import actions as A
 from workflow import state as S
+from workflow.discrepancy import CALLBACK_RESULT_LABELS, callback_progress
 
 GRADE_TEXT = {"major": "중대", "minor": "경미"}
 ACTION_ERRORS = (C.ConflictError, C.TransitionError, C.NotFoundError, PermissionError, ValueError)
@@ -96,7 +97,7 @@ with tab_callback:
     c1, c2, c3 = st.columns(3)
     c1.metric("중대 불일치(누적)", counts["major"])
     c2.metric("경미 불일치(누적)", counts["minor"])
-    c3.metric("확인 필요(경미)", counts["needs_review"])
+    c3.metric("확인 필요(경미 · 재연락 대상 아님)", counts["needs_review"])
 
     st.markdown("**재연락 필요** · 기한이 가까운 순")
     board = A.callback_board(cases, now)
@@ -107,6 +108,8 @@ with tab_callback:
             "환자": c["patient_id"],
             "재연락 기한(한국)": fmt_time(c.get("callback_due_at")),
             "남은 시간": C.callback_due_text(c, now)[0],
+            # 검증 실험(12/4): 부재 기록이 있으면 '연락함'으로 착각 → 진행 상황을 글로 보여 준다
+            "연락 진행": callback_progress(A.get_latest_discrepancy(db, c)),
         } for c in board])
         st.dataframe(df.style.map(overdue_cell_style, subset=["남은 시간"]), hide_index=True, width="stretch")
     else:
@@ -120,7 +123,8 @@ with tab_callback:
         disc = A.get_latest_discrepancy(db, next(c for c in finished if c["case_id"] == close_id))
         if disc:
             last = (disc.get("callback_attempts") or [{}])[-1]
-            f1.caption(f"재연락 결과: {last.get('result', '-')} · {names.get(last.get('by_uid'), '-')} · "
+            f1.caption(f"재연락 결과: {CALLBACK_RESULT_LABELS.get(last.get('result'), '-')} · "
+                       f"{names.get(last.get('by_uid'), '-')} · "
                        f"{fmt_time(last.get('at'))} · 메모: {last.get('note') or '-'}")
         f2.write("")
         if f2.button("종료 확인", type="primary", key="admin_close_submit"):

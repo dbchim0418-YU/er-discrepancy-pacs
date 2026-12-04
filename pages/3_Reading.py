@@ -16,6 +16,7 @@ from workflow import actions as A
 from workflow import ai_check as AIC
 from workflow import report as R
 from workflow import state as S
+from workflow.discrepancy import callback_progress
 from workflow.readings import FINAL, PRELIM
 
 FINDING_LABELS = {"absent": "없음", "suspected": "의심", "present": "있음"}
@@ -213,6 +214,24 @@ m3.metric("내원(한국)", fmt_time(case.get("visit_at")))
 m4.metric("재연락 기한(한국)", fmt_time(case.get("callback_due_at")))
 st.caption(f"주증상: {case.get('chief_complaint') or '-'} · 영상 {case.get('image_count', 0)}장")
 
+# 예비·최종 비교를 화면 위쪽에 크게 (검증 실험 12/4 검토자 의견: "예비/최종이 어디 있는지 헤맸다")
+prelim = A.get_reading(db, case_id, PRELIM)
+final = A.get_reading(db, case_id, FINAL)
+judged = final is not None and state in S.REJUDGE_STATES
+top_disc = A.get_latest_discrepancy(db, case) if judged else None
+k1, k2, k3 = st.columns([2, 2, 2])
+k1.metric("예비 소견 (응급의)", reading_text(prelim))
+k2.metric("최종 판독 (판독의)", reading_text(final))
+with k3:
+    st.caption("판정")
+    if judged:
+        st.markdown(badge(case.get("discrepancy_grade")), unsafe_allow_html=True)
+        if top_disc is not None:
+            progress = callback_progress(top_disc)
+            (st.warning if "아직 연락 안 됨" in progress else st.caption)(f"재연락: {progress}")
+    else:
+        st.markdown("<span style='color:#5F6670'>최종 판독 전</span>", unsafe_allow_html=True)
+
 left, right = st.columns([3, 2], gap="large")
 
 # ----- 영상 -----
@@ -239,9 +258,6 @@ with left:
 
 # ----- 소견 -----
 with right:
-    prelim = A.get_reading(db, case_id, PRELIM)
-    final = A.get_reading(db, case_id, FINAL)
-
     st.markdown("**예비 소견 (응급의)**")
     st.write(reading_text(prelim))
     if prelim and prelim.get("memo"):
@@ -328,6 +344,7 @@ if final and state in S.REJUDGE_STATES:
                     done = "재연락 완료로 처리했습니다." if result != "no_answer" else "부재로 기록했습니다. 다시 연락해 주세요."
                     run_action(A.save_callback, case_id, result, note, success=done)
         elif disc["grade"] == "minor":
+            st.caption("경미 불일치는 재연락 대상이 아닙니다. 응급의가 확인 메모를 남기면 종료됩니다.")
             if disc.get("review_memo"):
                 st.caption(f"확인 메모: {disc['review_memo']} ({names.get(disc.get('resolved_by'), '-')}, "
                            f"{fmt_time(disc.get('resolved_at'))})")

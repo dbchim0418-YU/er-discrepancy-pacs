@@ -224,3 +224,43 @@ def test_prelim_edit_does_not_run_ai_again(db, monkeypatch):
     assert at.button(key="read_prelim_edit_submit")                       # 수정 칸이 그려졌는데
     assert calls == []                                                    # AI는 다시 돌리지 않음
     assert any("경고 표시 (점수 0.310 ≥ 기준 0.050" in c.value for c in at.caption)
+
+
+# ----- 검증 실험 후 개선 (12/4): 예비·최종 크게, 재연락 진행 문구 -----
+
+def make_major_with_no_answer(db):
+    from workflow import actions as A
+    A.save_prelim(db, ER, "C-0001", S.RECEIVED, {"finding": "absent"})
+    C.assign_radiologist(db, ADMIN, "C-0001", "rad1")
+    A.start_final(db, RAD, "C-0001")
+    A.save_final(db, RAD, "C-0001", {"finding": "present", "side": "left", "size": "small"})
+    A.save_callback(db, ER, "C-0001", "no_answer", note="받지 않음")
+
+
+def test_reading_top_shows_prelim_final_and_not_reached(db):
+    make_major_with_no_answer(db)
+    at = open_page(db, READING, ADMIN)
+    at.radio(key="read_view").set_value("전체 케이스").run()
+    no_errors(at)
+    metrics = {m.label: m.value for m in at.metric}
+    assert metrics["예비 소견 (응급의)"] == "없음" and metrics["최종 판독 (판독의)"] == "있음 · 좌 · 작음"
+    assert any("재연락: 부재 1회 · 아직 연락 안 됨" in w.value for w in at.warning)
+
+
+def test_admin_board_shows_callback_progress(db):
+    make_major_with_no_answer(db)
+    at = open_page(db, ADMIN_PAGE, ADMIN)
+    no_errors(at)
+    board = at.dataframe[0].value
+    assert list(board["연락 진행"]) == ["부재 1회 · 아직 연락 안 됨"]
+
+
+def test_minor_says_not_callback_target(db):
+    from workflow import actions as A
+    A.save_prelim(db, ER, "C-0001", S.RECEIVED, {"finding": "present", "side": "left", "size": "small"})
+    C.assign_radiologist(db, ADMIN, "C-0001", "rad1")
+    A.start_final(db, RAD, "C-0001")
+    A.save_final(db, RAD, "C-0001", {"finding": "present", "side": "left", "size": "large"})
+    at = open_page(db, READING, ER)
+    no_errors(at)
+    assert any("재연락 대상이 아닙니다" in c.value for c in at.caption)
