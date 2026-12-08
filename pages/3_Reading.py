@@ -16,7 +16,7 @@ from workflow import actions as A
 from workflow import ai_check as AIC
 from workflow import report as R
 from workflow import state as S
-from workflow.discrepancy import callback_progress
+from workflow.discrepancy import NOT_REACHED, callback_progress
 from workflow.readings import FINAL, PRELIM
 
 FINDING_LABELS = {"absent": "없음", "suspected": "의심", "present": "있음"}
@@ -228,7 +228,7 @@ with k3:
         st.markdown(badge(case.get("discrepancy_grade")), unsafe_allow_html=True)
         if top_disc is not None:
             progress = callback_progress(top_disc)
-            (st.warning if "아직 연락 안 됨" in progress else st.caption)(f"재연락: {progress}")
+            (st.warning if NOT_REACHED in progress else st.caption)(f"재연락: {progress}")
     else:
         st.markdown("<span style='color:#5F6670'>최종 판독 전</span>", unsafe_allow_html=True)
 
@@ -309,7 +309,7 @@ with right:
                            success=judged_message)
 
 # ----- 판정 결과와 후속 조치 -----
-disc = A.get_latest_discrepancy(db, case)
+disc = top_disc   # 위쪽 요약에서 읽은 판정을 그대로 쓴다 (판정은 judged일 때만 보여 줌, PR #60 리뷰)
 if final and state in S.REJUDGE_STATES:
     st.divider()
     st.markdown("**판정 결과**")
