@@ -15,7 +15,9 @@ SIIM-ACR 학습 데이터(dicom-images-train + train-rle.csv)에서 시연용 �
 가장 작은 0~5%는 점처럼 작은 표시라 시연에서 안 보일 수 있어 뺐다.
 DICOM 폴더에 실제로 있는 영상 중에서만 고른다(없는 영상을 골라 10장보다 적어지지 않게).
 
-확정 샘플: 팀이 쓰는 10장은 scripts/demo_samples.csv에 영상 ID로 적어 둔다(영상 파일은 올리지 않음).
+확정 샘플: 팀이 쓰는 10장은 data/demo_samples.csv에 영상 ID로 적어 둔다.
+SIIM 영상 ID와 정답 마스크 면적도 대회 데이터에서 나온 자료라 GitHub에 올리지 않는다
+(data/는 .gitignore, 12/3 교수님 답장·대회 규칙 7절 B). 파일은 규칙에 동의한 팀원끼리만 주고받는다.
 이 파일이 있으면 기본으로 그 10장을 복사하므로, 고르는 방식이 바뀌어도 누가 돌려도 같은 10장이 나온다.
 (#27의 10장은 합집합 면적으로 다시 재도 모두 원래 그룹 구간 안이라 그대로 확정했다: --compare)
 
@@ -47,7 +49,7 @@ GROUPS = {  # 이름: (장수, 양성 영상 중 면적 순위 구간 [시작, �
     "large": (3, (0.90, 1.00)),
 }
 NORMAL_COUNT = 4
-FIXED_SAMPLES = Path(__file__).with_name("demo_samples.csv")   # 팀 확정 샘플 (영상 ID만)
+FIXED_SAMPLES = Path(__file__).resolve().parents[1] / "data" / "demo_samples.csv"   # 팀 확정 샘플 (GitHub에 안 올림)
 FIXED_FIELDS = ["file", "image_id", "group", "area_px"]
 
 
@@ -178,6 +180,7 @@ def freeze(samples_csv: Path, path: Path = FIXED_SAMPLES) -> int:
         rows = [{k: r[k] for k in FIXED_FIELDS} for r in csv.DictReader(f)]
     if not rows:
         raise ValueError(f"{samples_csv}가 비어 있습니다.")
+    path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=FIXED_FIELDS)
         writer.writeheader()
@@ -236,7 +239,7 @@ def main() -> None:
 
     if args.freeze:
         n = freeze(args.out / "samples.csv")
-        print(f"확정 샘플 {n}장 → {FIXED_SAMPLES} (영상 ID만, 이 파일을 커밋)")
+        print(f"확정 샘플 {n}장 → {FIXED_SAMPLES} (GitHub에 올리지 않음, 팀원끼리만 공유)")
         return
     if args.data is None:
         ap.error("--data가 필요합니다")
@@ -262,6 +265,11 @@ def main() -> None:
         return
 
     fixed = None if args.repick else read_fixed()
+    if fixed is None and not args.repick:
+        # 파일이 없을 때 말없이 새로 고르면 팀원마다 다른 10장으로 실험 숫자를 내게 된다 (12/8 data/로 옮긴 뒤)
+        raise SystemExit(f"확정 샘플 파일이 없습니다: {FIXED_SAMPLES}\n"
+                         "팀과 같은 10장을 쓰려면 규칙에 동의한 팀원에게 demo_samples.csv를 받아 data/에 넣으세요.\n"
+                         "새로 고르려면 --repick을 붙이세요.")
     if fixed is not None:
         print(f"확정 샘플 사용: {FIXED_SAMPLES.name} ({len(fixed)}장). 새로 고르려면 --repick")
         picked = fixed_choice(fixed, areas, dicoms)

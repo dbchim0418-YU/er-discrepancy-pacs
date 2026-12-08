@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 
 from scripts.pick_samples import (
@@ -89,3 +91,25 @@ def test_freeze_and_fixed_choice(tmp_path):
     assert fixed_choice(fixed, {"a": 5, "b": 0}, {"a", "b"}) == [("a", "small", 5), ("b", "normal", 0)]
     with pytest.raises(SystemExit):                                         # 파일 없는 영상은 말없이 빼지 않음
         fixed_choice(fixed, {"a": 5, "b": 0}, {"a"})
+
+
+def test_fixed_samples_live_in_gitignored_data_folder(tmp_path):
+    """확정 샘플(SIIM 영상 ID·면적)은 GitHub에 안 올라가는 data/에 둔다 (12/3 교수님 답장, 대회 규칙 7절 B)."""
+    from scripts.pick_samples import FIXED_SAMPLES
+    root = Path(__file__).resolve().parents[1]
+    assert FIXED_SAMPLES.parent == root / "data"
+    assert "data/" in (root / ".gitignore").read_text(encoding="utf-8").splitlines()
+
+
+def test_freeze_makes_missing_folder(tmp_path):
+    """data/ 폴더가 아직 없어도 확정 샘플을 저장할 수 있다."""
+    samples = tmp_path / "samples.csv"
+    samples.write_text("file,image_id,group,area_px,transfer_syntax,readable\n"
+                       "01_small.dcm,a,small,5,JPEG,True\n", encoding="utf-8")
+    target = tmp_path / "new" / "data" / "demo_samples.csv"
+    assert freeze(samples, target) == 1
+    assert read_fixed(target)[0]["image_id"] == "a"
+
+
+def test_read_fixed_missing_file_is_none(tmp_path):
+    assert read_fixed(tmp_path / "없음.csv") is None
