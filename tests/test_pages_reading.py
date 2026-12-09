@@ -264,3 +264,12 @@ def test_minor_says_not_callback_target(db):
     at = open_page(db, READING, ER)
     no_errors(at)
     assert any("재연락 대상이 아닙니다" in c.value for c in at.caption)
+
+
+def test_judgement_explains_direction(db):
+    # "다른 항목: 좌우"가 아니라 방향까지 글로 보여 준다 (검증 실험 후 개선, PR #62 리뷰)
+    make_major_with_no_answer(db)
+    at = open_page(db, READING, ADMIN)
+    at.radio(key="read_view").set_value("전체 케이스").run()
+    no_errors(at)
+    assert any("소견 유무: 기흉을 놓침 (중대)" in m.value for m in at.markdown)

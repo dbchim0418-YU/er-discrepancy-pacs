@@ -51,6 +51,7 @@ def test_report_collects_whole_story(db):
     assert (r["final"]["text"], r["final"]["author"]) == ("있음 · 좌 · 작음", "판독의1")
     j = r["judgement"]
     assert (j["label"], j["fields"]) == ("중대 불일치", ["소견 유무"])
+    assert j["reasons"] == ["소견 유무: 기흉을 놓침 (중대)"]
     f = j["follow_up"]
     assert (f["status"], f["result"]) == ("완료", "연락 완료")
     assert [(a["result"], a["by"]) for a in f["attempts"]] == [("부재", "응급의1"), ("연락 완료", "응급의1")]

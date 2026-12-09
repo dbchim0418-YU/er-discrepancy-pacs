@@ -1,7 +1,9 @@
 """불일치 판정 테스트. 기준: docs/state_rules.md 5절 판정표·입력 규칙"""
 import pytest
 
-from workflow.discrepancy import compare_readings, validate_reading
+import itertools
+
+from workflow.discrepancy import compare_readings, explain_differences, validate_reading
 
 
 def r(finding, side="none", size=None):
@@ -104,3 +106,45 @@ def test_bad_reading_is_rejected_in_compare():
 )
 def test_validate_reading_normalizes(reading, expected):
     assert validate_reading(reading) == expected
+
+
+# ----- 다른 항목 설명 (검증 실험 후 개선: '양쪽 → 좌'를 '다른 쪽'으로 읽은 일, PR #62 리뷰) -----
+
+def all_valid_readings():
+    yield {"finding": "absent"}
+    for side in ("left", "right", "both"):
+        yield {"finding": "suspected", "side": side}
+        for size in ("small", "large"):
+            yield {"finding": "present", "side": side, "size": size}
+
+
+@pytest.mark.parametrize("prelim, final, expected", [
+    ({"finding": "present", "side": "both", "size": "small"}, {"finding": "present", "side": "left", "size": "small"},
+     ["좌우: 예비가 더 넓게 봄 (경미)"]),
+    ({"finding": "present", "side": "left", "size": "small"}, {"finding": "present", "side": "right", "size": "small"},
+     ["좌우: 다른 쪽을 봄 (중대)"]),
+    ({"finding": "present", "side": "left", "size": "small"}, {"finding": "present", "side": "both", "size": "small"},
+     ["좌우: 한쪽을 놓침 (중대)"]),
+    ({"finding": "absent"}, {"finding": "suspected", "side": "left"}, ["소견 유무: 기흉을 놓침 (중대)"]),
+    ({"finding": "suspected", "side": "left"}, {"finding": "present", "side": "left", "size": "small"},
+     ["소견 유무: 의심했고 최종은 있음 (경미)"]),
+    ({"finding": "present", "side": "right", "size": "large"}, {"finding": "suspected", "side": "right"},
+     ["소견 유무: 예비가 더 심하게 봄 (경미)"]),
+    ({"finding": "present", "side": "left", "size": "small"}, {"finding": "present", "side": "right", "size": "large"},
+     ["좌우: 다른 쪽을 봄 (중대)", "크기: 크기만 다름 (경미)"]),
+])
+def test_explain_differences(prelim, final, expected):
+    assert explain_differences(prelim, final) == expected
+
+
+def test_explanations_always_agree_with_judgement():
+    # 모든 입력 조합(10 × 10)에서 설명의 개수·등급이 compare_readings()와 같아야 한다
+    for prelim, final in itertools.product(all_valid_readings(), repeat=2):
+        result = compare_readings(prelim, final)
+        reasons = explain_differences(prelim, final)
+        if result is None:
+            assert reasons == [], (prelim, final)
+            continue
+        assert len(reasons) == len(result["fields"]), (prelim, final)
+        worst = "major" if any(r.endswith("(중대)") for r in reasons) else "minor"
+        assert worst == result["grade"], (prelim, final, reasons)

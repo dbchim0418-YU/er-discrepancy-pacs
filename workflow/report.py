@@ -20,6 +20,7 @@ from core import cases as C
 from core.ui import dicom_summary
 from workflow import actions as A
 from workflow.ai_check import ai_check_text
+from workflow.discrepancy import explain_differences
 from workflow.readings import FINAL, PRELIM
 from workflow.state import FINAL_IN_PROGRESS, PRELIM_DONE, RECEIVED, STATE_LABELS
 
@@ -140,6 +141,7 @@ def build_case_report(
                 "grade": grade,
                 "label": GRADE_LABELS[grade],
                 "fields": [FIELD_LABELS.get(f, f) for f in discrepancy.get("fields", [])],
+                "reasons": explain_differences(discrepancy["prelim"], discrepancy["final"]),
                 "judged_prelim": reading_text(discrepancy.get("prelim")),
                 "judged_final": reading_text(discrepancy.get("final")),
                 "judged_at": fmt_time(discrepancy.get("created_at")),
@@ -285,7 +287,7 @@ def report_markdown(r: dict) -> str:
     else:
         out.append(f"- 결과: **{j['label']}**")
         if j["grade"] is not None:
-            out.append(f"- 다른 항목: {', '.join(j['fields'])}")
+            out.append(f"- 다른 항목: {', '.join(j['reasons'] or j['fields'])}")
             out.append(f"- 판정에 쓴 소견: 예비 {j['judged_prelim']} / 최종 {j['judged_final']} ({j['judged_at']})")
         f = j.get("follow_up")
         if f and f["kind"] == "callback":

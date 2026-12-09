@@ -135,6 +135,36 @@ def compare_readings(prelim: dict, final: dict) -> dict | None:
     return {"grade": grade, "fields": fields}
 
 
+def explain_differences(prelim: dict, final: dict) -> list[str]:
+    """다른 항목마다 "왜 그 등급인지"를 한 줄로. compare_readings()와 같은 규칙으로 계산한다.
+
+    검증 실험(12/4)에서 "다른 항목: 좌우"만 보고 '양쪽 → 좌'(넓게 봄, 경미)를 '다른 쪽을 봄'(중대)으로
+    읽은 일이 있어서(PR #62 리뷰), 좌우·소견 차이의 방향을 글로 보여 준다.
+    예: ["좌우: 예비가 더 넓게 봄 (경미)"], ["소견 유무: 기흉을 놓침 (중대)"]
+    """
+    p = validate_reading(prelim)
+    f = validate_reading(final)
+    out = []
+    if p["finding"] != f["finding"]:
+        if p["finding"] == ABSENT:
+            out.append("소견 유무: 기흉을 놓침 (중대)")
+        elif p["finding"] == SUSPECTED and f["finding"] == PRESENT:
+            out.append("소견 유무: 의심했고 최종은 있음 (경미)")
+        else:
+            out.append("소견 유무: 예비가 더 심하게 봄 (경미)")
+    if p["finding"] != ABSENT and f["finding"] != ABSENT and p["side"] != f["side"]:
+        prelim_sides, final_sides = _SIDE_SET[p["side"]], _SIDE_SET[f["side"]]
+        if not (prelim_sides & final_sides):
+            out.append("좌우: 다른 쪽을 봄 (중대)")
+        elif final_sides - prelim_sides:
+            out.append("좌우: 한쪽을 놓침 (중대)")
+        else:
+            out.append("좌우: 예비가 더 넓게 봄 (경미)")
+    if p["finding"] == PRESENT and f["finding"] == PRESENT and p["size"] != f["size"]:
+        out.append("크기: 크기만 다름 (경미)")
+    return out
+
+
 def _check_value(name: str, value, allowed: tuple) -> None:
     if not isinstance(value, str) or value not in allowed:
         raise ValueError(f"허용되지 않은 값입니다: {name}={value!r} (가능한 값: {', '.join(allowed)})")
