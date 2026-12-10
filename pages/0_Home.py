@@ -151,6 +151,27 @@ DASH_CSS = """<style>
   background:repeating-linear-gradient(90deg, rgba(255,255,255,.55) 0 1px, transparent 1px 4px); }
 .track b { position:absolute; left:0; top:0; bottom:0; border-radius:999px; background:#FFFFFF; }
 .track i { position:absolute; top:-3px; bottom:-3px; width:2px; background:#CDF545; border-radius:2px; }
+/* 그래프 점·막대에 마우스를 올리면 뜨는 케이스 상자 */
+.chart { position:relative; }
+.chart .hv { position:absolute; top:0; bottom:14px; cursor:default; border-radius:10px; }
+.chart .hv:hover, .chart .hv:focus { background:rgba(255,255,255,.07); outline:none; }
+.tip { display:none; position:absolute; bottom:calc(100% + 6px); left:50%; transform:translateX(-50%); z-index:20;
+  min-width:170px; max-width:230px; background:#0D0D0D; color:#FFFFFF; border-radius:14px; padding:10px 12px;
+  font-style:normal; font-size:.7rem; line-height:1.45; text-align:left; box-shadow:0 10px 26px rgba(0,0,0,.35);
+  pointer-events:none; white-space:normal; }
+.chart .hv .tip { bottom:auto; top:8%; }
+.hv:hover .tip, .hv:focus .tip, .tk span:hover .tip, .tk span:focus .tip { display:block; }
+.tip strong { display:block; font-weight:600; margin-bottom:6px; }
+.tip ul { list-style:none; margin:0; padding:0; }
+.tip li { display:flex; gap:6px; align-items:center; padding:2px 0; }
+.tip li i { margin-left:auto; font-style:normal; font-size:.62rem; padding:1px 8px; border-radius:999px; background:#2A2A2A; }
+.tip li i.red { background:#FF5A5F; } .tip li i.lime { background:#CDF545; color:#0D0D0D; }
+.tip small { color:#8A8A8A; }
+.tk span { position:relative; cursor:default; border-radius:8px; }
+.tk span:hover, .tk span:focus { background:rgba(255,255,255,.10); outline:none; }
+.tk span .tip { bottom:calc(100% + 4px); }
+.tk span:first-child .tip { left:0; transform:none; } .tk span:last-child .tip { left:auto; right:0; transform:none; }
+.chart .hv:first-of-type .tip { left:0; transform:none; } .chart .hv:last-child .tip { left:auto; right:0; transform:none; }
 .tk { display:flex; gap:6px; height:92px; margin-top:8px; }
 .tk span { flex:1; display:grid; grid-template-rows:1fr 1fr; justify-items:center; row-gap:4px; }
 .tk span i { width:4px; border-radius:2px; background:#FFFFFF; display:block; align-self:end; }
@@ -158,6 +179,24 @@ DASH_CSS = """<style>
 .tk span i.dn { background:rgba(255,255,255,.4); }
 .tk span.on i:first-child { background:#CDF545; }
 /* 다음 처리 카드 */
+/* 다음 처리 카드 (‹ › 버튼이 있어서 st.container로 만든 유리 카드) */
+.st-key-home_next { background:rgba(255,255,255,.17); border:1px solid rgba(255,255,255,.30); border-radius:22px;
+  padding:16px 18px; color:#FFFFFF; backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); margin-top:12px; gap:0 !important;
+  box-shadow:10px 10px 24px rgba(58,64,56,.45), -8px -8px 22px rgba(214,220,210,.30); }
+.st-key-home_next .h { font-size:.98rem; font-weight:500; display:flex; gap:10px; align-items:baseline; color:#FFFFFF; }
+.st-key-home_next .h small { font-size:.7rem; opacity:.75; font-weight:400; }
+.st-key-home_next .cap { font-size:.68rem; opacity:.75; color:#FFFFFF; }
+.st-key-home_next_head { gap:4px !important; flex-wrap:nowrap !important; }
+.st-key-home_next_head > div:first-child { flex:1 1 auto; }
+.st-key-home_next_head button { width:30px; height:30px; min-height:30px; padding:0; border-radius:50% !important;
+  background:rgba(255,255,255,.18) !important; border:1px solid rgba(255,255,255,.35) !important; color:#FFFFFF !important;
+  box-shadow:none !important; }
+.st-key-home_next_head button:hover:not(:disabled) { background:#CDF545 !important; color:#0D0D0D !important; border-color:#CDF545 !important; }
+.st-key-home_next_head button * { color:inherit !important; }
+.st-key-home_next_open button { background:transparent !important; border:none !important; box-shadow:none !important; padding:0;
+  min-height:0; color:#FFFFFF !important; margin-top:8px; justify-content:flex-start; }
+.st-key-home_next_open button p { font-size:2rem !important; font-weight:400; letter-spacing:-.02em; color:#FFFFFF; }
+.st-key-home_next_open button:hover p { color:#CDF545; }
 .nx .id { font-size:2rem; font-weight:400; letter-spacing:-.02em; margin-top:10px; }
 .nx .meta { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
 .nx .meta span { border:1px solid rgba(255,255,255,.55); border-radius:999px; padding:4px 11px; font-size:.7rem; white-space:nowrap; }
@@ -315,7 +354,28 @@ def band_chart(weekly: list[dict]) -> str:
             f'<polyline points="{line(up)}" fill="none" stroke="#FFFFFF" stroke-width="1.2"/>'
             f'<polyline points="{line(dn)}" fill="none" stroke="rgba(255,255,255,.6)" stroke-width="1.2"/>'
             f'{dots}{tag}{labels}</svg>')
-    return svg_img(svg, "이번 주 요일별 최종 판독 수(위 선)와 불일치 수(아래 선)", "width:100%")
+    # 요일마다 투명한 세로 칸을 겹쳐서, 마우스를 올리면 그날 최종 판독된 케이스가 뜬다 (st.html은 스크립트 불가 → CSS :hover)
+    hits = "".join(f'<span class="hv" style="left:{(x - (w - 24) / 12) / w * 100:.2f}%;width:{(w - 24) / 6 / w * 100:.2f}%" '
+                   f'tabindex="0">{day_tip(r, f"{r["day"]} · 최종 판독 {f}건 · 불일치 {m}건")}</span>'
+                   for x, r, f, m in zip(xs, weekly, finals, miss))
+    return (f'<div class="chart">{svg_img(svg, "이번 주 요일별 최종 판독 수(위 선)와 불일치 수(아래 선)", "width:100%")}'
+            f'{hits}</div>')
+
+
+def day_tip(r: dict, title: str) -> str:
+    """그래프 점에 마우스를 올렸을 때 뜨는 작은 상자: 그날 최종 판독된 케이스와 판정."""
+    esc = html.escape
+    grade = {"major": ("중대", "red"), "minor": ("경미", "lime"), None: ("일치", "")}
+    lines = "".join(f'<li><b>{esc(c["case_id"])}</b> {esc(c.get("patient_id") or "-")}'
+                    f'<i class="{grade.get(c.get("grade"), ("", ""))[1]}">{grade.get(c.get("grade"), ("-", ""))[0]}</i></li>'
+                    for c in r.get("cases", [])[:6])
+    more = len(r.get("cases", [])) - 6
+    total = r.get("match", 0) + r.get("minor", 0) + r.get("major", 0)
+    if lines:
+        body = f"<ul>{lines}</ul>" + (f'<small>외 {more}건</small>' if more > 0 else "")
+    else:
+        body = "<small>최종 판독 없음</small>" if total == 0 else ""
+    return f'<em class="tip" role="tooltip"><strong>{esc(title)}</strong>{body}</em>'
 
 
 def left_side(weekly: list[dict], rows: list[dict]) -> None:
@@ -323,10 +383,16 @@ def left_side(weekly: list[dict], rows: list[dict]) -> None:
     st.html(f'<div class="gl dk" style="margin-top:58px"><div class="h">이번 주 판독<small>최종 판독 {finals}건</small></div>'
             '<div class="cap" style="margin:8px 0 2px">위 선 최종 판독 · 아래 선 불일치 · 사이 빗금 = 일치</div>'
             f'{band_chart(weekly)}</div>')
-    # 다음 처리: 처리할 케이스 맨 앞 1건 (X-ray 아래 끝까지 왼쪽 칸을 채운다)
+    # 다음 처리: 처리할 케이스를 한 건씩. ‹ › 로 넘겨 보고, 케이스 번호를 누르면 판독을 연다
     esc = html.escape
-    if rows:
-        r = rows[0]
+    n = len(rows)
+    i = st.session_state.get("home_next_i", 0) % n if n else 0
+    with st.container(key="home_next"):
+        if not rows:
+            st.html('<div class="h">다음 처리<small>처리할 케이스 0건</small></div>'
+                    '<div class="cap" style="margin-top:12px">처리할 케이스가 없습니다</div>')
+            return
+        r = rows[i]
         late = bool(r.get("overdue"))
         state = C.STATE_LABELS.get(r["state"], r["state"])
         tags = [f'<span class="{"red" if late or r["state"] == "NEEDS_CALLBACK" else "on"}">{esc(state)}</span>']
@@ -335,13 +401,18 @@ def left_side(weekly: list[dict], rows: list[dict]) -> None:
         if r.get("grade"):
             tags.append(f'<span>{esc(GRADE_LABELS.get(r["grade"], r["grade"]))} 불일치</span>')
         due = r["due_text"] if r["due_text"] not in ("", "-") else "재연락 대상 아님"
-        body = (f'<div class="id">{esc(r["case_id"])}</div><div class="cap">{esc(r["patient_id"])}</div>'
+        with st.container(horizontal=True, key="home_next_head", vertical_alignment="center"):
+            st.html(f'<div class="h">다음 처리<small>{i + 1} / {n}</small></div>')
+            st.button("", icon=":material/chevron_left:", key="home_next_prev", help="이전 케이스",
+                      on_click=lambda: st.session_state.update(home_next_i=(i - 1) % n), disabled=n < 2)
+            st.button("", icon=":material/chevron_right:", key="home_next_next", help="다음 케이스",
+                      on_click=lambda: st.session_state.update(home_next_i=(i + 1) % n), disabled=n < 2)
+        if st.button(r["case_id"], key="home_next_open", help="이 케이스 판독 열기"):
+            st.session_state["read_case"] = r["case_id"]
+            st.switch_page("pages/3_Reading.py")
+        st.html(f'<div class="nx"><div class="cap">{esc(r["patient_id"])}</div>'
                 f'<div class="meta">{"".join(tags)}</div>'
-                f'<div class="due"><span class="mi">schedule</span>{esc(due)}</div>')
-    else:
-        body = '<div class="cap" style="margin-top:12px">처리할 케이스가 없습니다</div>'
-    st.html(f'<div class="gl nx" style="margin-top:12px"><div class="h">다음 처리<small>처리할 케이스 {len(rows)}건</small></div>'
-            f'{body}</div>')
+                f'<div class="due"><span class="mi">schedule</span>{esc(due)}</div></div>')
 
 
 def center(ai: dict | None) -> None:
@@ -385,8 +456,9 @@ def right_side(summary: list[dict], ai: dict | None, weekly: list[dict]) -> None
     miss = [r["minor"] + r["major"] for r in weekly]
     finals = [r["match"] + r["minor"] + r["major"] for r in weekly]
     mx = max(finals + [1])
-    ticks = "".join(f'<span class="{"on" if r["today"] else ""}"><i style="height:{4 + m / mx * 36:.0f}px"></i>'
-                    f'<i class="dn" style="height:{4 + f / mx * 36:.0f}px"></i></span>'
+    ticks = "".join(f'<span class="{"on" if r["today"] else ""}" tabindex="0"><i style="height:{4 + m / mx * 36:.0f}px"></i>'
+                    f'<i class="dn" style="height:{4 + f / mx * 36:.0f}px"></i>'
+                    f'{day_tip(r, f"{r["day"]} · 불일치 {m}건 / 최종 {f}건")}</span>'
                     for r, m, f in zip(weekly, miss, finals))
     wk = (f'<div class="gl"><div class="h">이번 주 불일치</div>'
           f'<div class="num" style="margin-top:8px">{sum(miss)}<sup>/ {sum(finals)}건</sup></div>'
@@ -398,9 +470,10 @@ def right_side(summary: list[dict], ai: dict | None, weekly: list[dict]) -> None
 
 
 def status_segments(summary: list[dict], on: int) -> None:
-    """판독 현황 아래 비율 알약. 칸 너비는 건수 비율, 칸을 누르면 그 칸의 케이스 목록이 뜨고 눌러서 판독을 연다."""
-    widths = "".join(f".st-key-home_seg_{i} {{ flex:{max(it['value'], 1)} 1 0 !important; width:auto !important; }}"
-                     for i, it in enumerate(summary))
+    """판독 현황 아래 알약. 칸을 누르면 그 칸의 케이스 목록이 뜨고 눌러서 판독을 연다."""
+    # 칸 너비는 똑같이 3등분: 각 칸이 위 숫자·글자 바로 아래에 오게 (건수는 위 숫자로 본다)
+    widths = "".join(f".st-key-home_seg_{i} {{ flex:1 1 0 !important; width:auto !important; }}"
+                     for i, _ in enumerate(summary))
     k = ".st-key-home_seg .st-key-home_seg_0 button"   # 마우스를 올려도 색이 유지되게 :hover도 같이
     k_rule = f"{k}, {k}:hover {{ background:#0D0D0D !important; color:#FFFFFF !important; }}" if on != 0 else ""
     o = f".st-key-home_seg .st-key-home_seg_{on} button"

@@ -38,8 +38,12 @@ def test_weekly_counts_buckets_by_kst_day_and_grade():
     grades = {"C-1": None, "C-2": "minor", "C-3": "major", "C-4": "major"}
     rows = D.weekly_counts(finals, grades, NOW)
     assert [r["day"] for r in rows] == list("월화수목금토일")
-    assert rows[1] == {"day": "화", "match": 1, "minor": 0, "major": 0, "today": False}
-    assert rows[3] == {"day": "목", "match": 0, "minor": 1, "major": 1, "today": True}
+    counts = lambda r: {k: r[k] for k in ("day", "match", "minor", "major", "today")}  # noqa: E731
+    assert counts(rows[1]) == {"day": "화", "match": 1, "minor": 0, "major": 0, "today": False}
+    assert counts(rows[3]) == {"day": "목", "match": 0, "minor": 1, "major": 1, "today": True}
+    # 홈 그래프 점에 마우스를 올리면 보여줄 케이스 목록
+    assert [c["case_id"] for c in rows[3]["cases"]] == ["C-2", "C-3"]
+    assert rows[3]["cases"][1]["grade"] == "major" and rows[1]["cases"][0]["patient_id"] == "-"
     assert sum(r["match"] + r["minor"] + r["major"] for r in rows) == 3
 
 

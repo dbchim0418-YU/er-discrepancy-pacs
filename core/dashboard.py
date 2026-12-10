@@ -29,16 +29,20 @@ def week_start(now: dt.datetime) -> dt.datetime:
     return dt.datetime.combine(monday, dt.time(0, 0), tzinfo=KST)
 
 
-def weekly_counts(finals: Iterable[dict], grades: dict[str, Optional[str]], now: dt.datetime) -> list[dict]:
+def weekly_counts(finals: Iterable[dict], grades: dict[str, Optional[str]], now: dt.datetime,
+                  patients: Optional[dict[str, str]] = None) -> list[dict]:
     """이번 주(월~일) 요일별 최종 판독 결과 수.
 
     finals: 최종 판독 문서 목록 (case_id, created_at)
     grades: case_id → "major" / "minor" / None(일치)
-    반환: [{day: "월", match, minor, major, today: bool}] 7개
+    patients: case_id → 환자 ID (홈 그래프에 마우스를 올렸을 때 보여줄 이름표, 없으면 "-")
+    반환: [{day: "월", match, minor, major, today: bool, cases: [{case_id, patient_id, grade}]}] 7개
     """
+    patients = patients or {}
     start = week_start(now)
     today = (to_kst(now).date() - start.date()).days
-    rows = [{"day": d, "match": 0, "minor": 0, "major": 0, "today": i == today} for i, d in enumerate(WEEKDAYS)]
+    rows = [{"day": d, "match": 0, "minor": 0, "major": 0, "today": i == today, "cases": []}
+            for i, d in enumerate(WEEKDAYS)]
     for f in finals:
         at = f.get("created_at")
         if at is None:
@@ -46,8 +50,10 @@ def weekly_counts(finals: Iterable[dict], grades: dict[str, Optional[str]], now:
         i = (to_kst(at).date() - start.date()).days
         if not 0 <= i < 7:
             continue
-        grade = grades.get(f.get("case_id"))
+        cid = f.get("case_id")
+        grade = grades.get(cid)
         rows[i]["major" if grade == "major" else "minor" if grade == "minor" else "match"] += 1
+        rows[i]["cases"].append({"case_id": cid, "patient_id": patients.get(cid, "-"), "grade": grade})
     return rows
 
 
@@ -175,7 +181,7 @@ def load_home_data(db, cases: list[dict], now: dt.datetime) -> dict:
     timeline = timeline_items(discrepancies, by_id, now)
     open_cases = [c for c in cases if c.get("state") != CLOSED]
     return {
-        "weekly": weekly_counts(finals, grades, now),
+        "weekly": weekly_counts(finals, grades, now, {cid: c.get("patient_id", "-") for cid, c in by_id.items()}),
         "timeline": timeline,
         "ai": ai,
         "counts": {
