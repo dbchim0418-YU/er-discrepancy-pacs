@@ -16,13 +16,12 @@ from workflow import actions as A
 from workflow import ai_check as AIC
 from workflow import report as R
 from workflow import state as S
-from workflow.discrepancy import NOT_REACHED, callback_progress
+from workflow.discrepancy import NOT_REACHED, callback_progress, explain_differences
 from workflow.readings import FINAL, PRELIM
 
 FINDING_LABELS = {"absent": "없음", "suspected": "의심", "present": "있음"}
 SIDE_LABELS = {"left": "좌", "right": "우", "both": "양쪽", "none": "-"}
 SIZE_LABELS = {"small": "작음", "large": "큼"}
-FIELD_LABELS = {"finding": "소견 유무", "side": "좌우", "size": "크기"}
 GRADE_TEXT = {"major": "중대 불일치", "minor": "경미 불일치"}
 GRADE_COLOR = {"major": "#B42318", "minor": "#B54708"}
 CALLBACK_LABELS = {"reached": "연락 완료", "no_answer": "부재", "revisit": "재내원 예약"}
@@ -316,8 +315,9 @@ if final and state in S.REJUDGE_STATES:
     if disc is None:
         st.markdown(badge(None), unsafe_allow_html=True)
     else:
-        st.markdown(badge(disc["grade"]) + "&nbsp; 다른 항목: "
-                    + ", ".join(FIELD_LABELS.get(f, f) for f in disc["fields"]), unsafe_allow_html=True)
+        # 다른 항목의 방향까지 글로 (예: "좌우: 예비가 더 넓게 봄 (경미)") — 검증 실험 후 개선, PR #62 리뷰
+        st.markdown(badge(disc["grade"]) + "&nbsp; " + " · ".join(explain_differences(disc["prelim"], disc["final"])),
+                    unsafe_allow_html=True)
         st.table([
             {"구분": "예비 소견", "소견": reading_text(disc["prelim"])},
             {"구분": "최종 판독", "소견": reading_text(disc["final"])},
