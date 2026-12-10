@@ -107,7 +107,7 @@ DASH_CSS = """<style>
 .stMainBlockContainer { padding:0 0 2.2rem !important; }
 .st-key-home_fx { display:none; }
 .st-key-home_panel { overflow:clip; gap:0 !important; background:#0D0D0D; margin-top:-1rem; }
-.stMainBlockContainer [data-testid="stExpander"] { margin:0 28px; }
+.stMainBlockContainer [data-testid="stExpander"] { margin:0 28px; width:calc(100% - 56px) !important; }
 .st-key-home_top { background:radial-gradient(110% 95% at 52% 42%, #B3BAB1 0%, #8C9489 52%, #6A7268 100%);
   padding:22px 28px 28px; }
 .st-key-home_dark { background:#0D0D0D; padding:22px 28px 30px; gap:14px !important; }
@@ -280,6 +280,19 @@ DASH_CSS = """<style>
 .bc .pf span { color:#BDBDBD; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .bc .pf .mi { font-size:15px; color:#CDF545; }
 .bc .pf span:last-child { color:#FFFFFF; }
+.bc .gr, .tags span { white-space:nowrap; flex:none; }
+/* 창이 좁을 때: 카드 줄 수를 줄여서 글자·동그라미가 겹치지 않게 (3·4칸 → 2칸 → 1칸) */
+@media (max-width: 1200px) {
+  .cards { grid-template-columns:repeat(2,1fr); }
+  .brd { grid-template-columns:repeat(2,1fr); }
+}
+@media (max-width: 760px) {
+  .cards { grid-template-columns:1fr; }
+  .ring { width:88px; height:88px; }
+}
+@media (max-width: 560px) {
+  .brd { grid-template-columns:1fr; }
+}
 /* 뉴모피즘 (12/10): 세이지 위 카드는 밝은 세이지·어두운 세이지 그림자, 검은 판 카드는 검정·짙은 회색 그림자 */
 .gl { box-shadow:10px 10px 24px rgba(58,64,56,.45), -8px -8px 22px rgba(214,220,210,.30); }
 .gl.dk { box-shadow:10px 10px 24px rgba(40,44,38,.55), -8px -8px 22px rgba(214,220,210,.22); }
