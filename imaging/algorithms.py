@@ -144,7 +144,7 @@ def run_steps(image: np.ndarray, steps: list[dict]) -> tuple[np.ndarray, list[di
 
 
 def describe_steps(applied: list[dict]) -> str:
-    """화면 제목용 한 줄 요약. 예: "CLAHE → Gaussian → Unsharp" """
+    """화면 제목용 한 줄 요약. 예: "CLAHE → Gaussian" """
     names = {"clahe": "CLAHE", "gaussian": "Gaussian", "unsharp": "Unsharp", "sobel": "Sobel"}
     return " → ".join(names.get(p["algorithm"], p["algorithm"]) for p in applied)
 
