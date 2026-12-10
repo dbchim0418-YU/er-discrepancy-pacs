@@ -104,7 +104,7 @@ DASH_CSS = """<style>
   letter-spacing:normal; text-transform:none; display:inline-block; white-space:nowrap; -webkit-font-feature-settings:'liga'; }
 /* 큰 판 하나 = 위 세이지 판 + 아래 검은 판. 앱 공통 검은 판(app.py)을 여백 없이 꽉 채운다 */
 .stMainBlockContainer { padding:0 0 2.2rem !important; }
-.st-key-home_panel { overflow:hidden; gap:0 !important; background:#0D0D0D; margin-top:-1rem; }
+.st-key-home_panel { overflow:clip; gap:0 !important; background:#0D0D0D; margin-top:-1rem; }
 .stMainBlockContainer [data-testid="stExpander"] { margin:0 28px; }
 .st-key-home_top { background:radial-gradient(110% 95% at 52% 42%, #B3BAB1 0%, #8C9489 52%, #6A7268 100%);
   padding:22px 28px 28px; }
@@ -123,14 +123,29 @@ DASH_CSS = """<style>
 .gl .num sup { font-size:.62rem; margin-left:2px; opacity:.85; vertical-align:top; position:relative; top:.5em; }
 .gl .cap { font-size:.68rem; opacity:.75; }
 .gl3 { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin:14px 0 12px; }
-.gl3 div { display:flex; flex-direction:column; }
+.gl3 div { display:flex; flex-direction:column; align-items:center; text-align:center; }   /* 숫자와 아래 글자 가운데 맞춤 */
+.gl3 .num { position:relative; line-height:1.2; }
+.gl3 .num sup { position:absolute; left:100%; top:.25em; margin-left:3px; }   /* '건'이 숫자 가운데 맞춤을 밀지 않게 */
 .gl3 .cap { margin-top:2px; }
-.seg { display:flex; gap:4px; height:34px; background:rgba(255,255,255,.92); border-radius:999px; padding:3px; }
-.seg span { display:flex; align-items:center; justify-content:center; border-radius:999px; font-size:.72rem; color:#1A1A1A;
-  white-space:nowrap; overflow:hidden; min-width:0; }
-.seg span.k { background:#0D0D0D; color:#FFFFFF; }
-.seg span.on { background:#CDF545; color:#0D0D0D;
-  background-image:repeating-linear-gradient(135deg, rgba(0,0,0,.0) 0 5px, rgba(0,0,0,.06) 5px 7px); }
+/* 판독 현황 카드 (안에 누를 수 있는 칸이 있어서 st.container로 만든 유리 카드) */
+.st-key-home_status { background:rgba(255,255,255,.17); border:1px solid rgba(255,255,255,.30); border-radius:22px;
+  padding:16px 18px; color:#FFFFFF; backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); margin-top:58px; gap:0 !important;
+  box-shadow:10px 10px 24px rgba(58,64,56,.45), -8px -8px 22px rgba(214,220,210,.30); }
+.st-key-home_status .gl3 { color:#FFFFFF; }
+.st-key-home_status .h { font-size:.98rem; font-weight:500; display:flex; justify-content:space-between; align-items:center; }
+.st-key-home_status .h small { font-size:.7rem; opacity:.75; font-weight:400; }
+.st-key-home_status .num { font-size:2rem; font-weight:400; letter-spacing:-.02em; }
+.st-key-home_status .num sup { font-size:.62rem; opacity:.85; }
+.st-key-home_status .cap { font-size:.68rem; opacity:.75; }
+/* 아래 비율 알약: 칸마다 누르면 그 케이스 목록이 뜬다 (st.popover) */
+.st-key-home_seg { background:rgba(255,255,255,.92); border-radius:999px; padding:3px; gap:4px !important;
+  flex-wrap:nowrap !important; }
+.st-key-home_seg > div { min-width:0; }
+.st-key-home_seg button { height:28px; min-height:28px; width:100%; border:none !important; border-radius:999px !important;
+  background:transparent !important; color:#1A1A1A !important; box-shadow:none !important; font-size:.72rem; padding:0 8px; }
+.st-key-home_seg button:hover { background:rgba(13,13,13,.08) !important; }
+.st-key-home_seg button * { color:inherit !important; font-size:.72rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.st-key-home_seg button [data-testid="stIconMaterial"] { display:none; }   /* 좁은 칸이라 펼침 화살표는 숨김 */
 .gl2 { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:12px; }
 .track { position:relative; height:16px; border-radius:999px; margin-top:12px;
   background:repeating-linear-gradient(90deg, rgba(255,255,255,.55) 0 1px, transparent 1px 4px); }
@@ -358,8 +373,6 @@ def right_side(summary: list[dict], ai: dict | None, weekly: list[dict]) -> None
     on = next((i for i, it in enumerate(summary) if it.get("alert") and it["value"]), len(summary) - 1)
     nums = "".join(f'<div><span class="num">{it["value"]}<sup>건</sup></span>'
                    f'<span class="cap">{html.escape(it["label"])}</span></div>' for it in summary)
-    segs = "".join(f'<span class="{"on" if i == on else ("k" if i == 0 else "")}" style="flex:{max(it["value"], 1)}">'
-                   f'{html.escape(it["label"])}</span>' for i, it in enumerate(summary))
     if ai:
         score, thr = ai["score"], ai["threshold"]
         ai_card = (f'<div class="gl"><div class="h">AI 기흉 점수</div>'
@@ -378,9 +391,39 @@ def right_side(summary: list[dict], ai: dict | None, weekly: list[dict]) -> None
     wk = (f'<div class="gl"><div class="h">이번 주 불일치</div>'
           f'<div class="num" style="margin-top:8px">{sum(miss)}<sup>/ {sum(finals)}건</sup></div>'
           f'<div class="tk">{ticks}</div><div class="cap" style="margin-top:6px">위 불일치 · 아래 최종 판독 · 라임 = 오늘</div></div>')
-    st.html(f'<div class="gl" style="margin-top:58px"><div class="h">판독 현황<small>오늘</small></div>'
-            f'<div class="gl3">{nums}</div><div class="seg">{segs}</div></div>'
-            f'<div class="gl2">{ai_card}{wk}</div>')
+    with st.container(key="home_status"):
+        st.html(f'<div class="h">판독 현황<small>오늘</small></div><div class="gl3">{nums}</div>')
+        status_segments(summary, on)
+    st.html(f'<div class="gl2">{ai_card}{wk}</div>')
+
+
+def status_segments(summary: list[dict], on: int) -> None:
+    """판독 현황 아래 비율 알약. 칸 너비는 건수 비율, 칸을 누르면 그 칸의 케이스 목록이 뜨고 눌러서 판독을 연다."""
+    widths = "".join(f".st-key-home_seg_{i} {{ flex:{max(it['value'], 1)} 1 0 !important; width:auto !important; }}"
+                     for i, it in enumerate(summary))
+    k = ".st-key-home_seg .st-key-home_seg_0 button"   # 마우스를 올려도 색이 유지되게 :hover도 같이
+    k_rule = f"{k}, {k}:hover {{ background:#0D0D0D !important; color:#FFFFFF !important; }}" if on != 0 else ""
+    o = f".st-key-home_seg .st-key-home_seg_{on} button"
+    widths += k_rule + (f"{o}, {o}:hover {{ background:#CDF545 !important; color:#0D0D0D !important;"
+                        " background-image:repeating-linear-gradient(135deg, rgba(0,0,0,.0) 0 5px, rgba(0,0,0,.06) 5px 7px)"
+                        " !important; }")
+    st.html(f"<style>{widths}</style>")
+    with st.container(horizontal=True, key="home_seg"):
+        for i, it in enumerate(summary):
+            # 첫 칸은 검정, 강조 칸(기한 지남 등)은 라임 빗금 (위 <style>에서 칸 key로 색을 준다)
+            with st.container(key=f"home_seg_{i}"):
+                with st.popover(it["label"], width="stretch", help=f'{it["help"]} · 눌러서 케이스 보기'):
+                    st.markdown(f'**{it["label"]}** · {it["value"]}건')
+                    if not it.get("cases"):
+                        st.caption("해당 케이스가 없습니다.")
+                    for c in it.get("cases", [])[:8]:
+                        state = C.STATE_LABELS.get(c.get("state"), c.get("state") or "-")
+                        if st.button(f'{c["case_id"]} · {c.get("patient_id", "-")} · {state}',
+                                     key=f'home_seg_go_{i}_{c["case_id"]}', width="stretch", help="이 케이스 판독 열기"):
+                            st.session_state["read_case"] = c["case_id"]
+                            st.switch_page("pages/3_Reading.py")
+                    if len(it.get("cases", [])) > 8:
+                        st.caption(f'외 {len(it["cases"]) - 8}건 · 케이스 메뉴에서 전체 보기')
 
 
 def ring(step: int, total: int = 5) -> str:

@@ -50,8 +50,9 @@ button[kind="secondary"]:hover, button[kind="secondaryFormSubmit"]:hover { borde
 APP_CSS = """<style>
 header[data-testid="stHeader"] { background: #FAFAFC; height: 4.4rem; }
 .stMainBlockContainer { flex-shrink: 0; background: #0D0D0D; border-radius: 28px 28px 0 0; margin-top: 4.6rem; margin-bottom: 0;
-  min-height: calc(100dvh - 4.6rem); padding: 2.2rem 2.4rem 2.6rem !important; overflow: hidden; }
-  /* 모든 화면: 검은 큰 판. 내용이 짧아도 창 아래 끝까지 검게 (아래 흰 여백 없음) */
+  min-height: calc(100dvh - 4.6rem); padding: 2.2rem 2.4rem 2.6rem !important; overflow: clip; }
+  /* 모든 화면: 검은 큰 판. 내용이 짧아도 창 아래 끝까지 검게 (아래 흰 여백 없음).
+     overflow는 hidden이 아니라 clip: hidden이면 팝업이 열릴 때 브라우저가 판을 옆으로 밀어버린다 */
 header[data-testid="stHeader"] nav, header[data-testid="stHeader"] [data-testid="stTopNavLinkContainer"] { gap: 2px; }
 a[data-testid="stTopNavLink"] { border-radius: 999px; padding: .5rem 1.1rem; background: #FFFFFF; border: 1px solid #E2E2E2; }
 a[data-testid="stTopNavLink"] * { color: #1A1A1A !important; font-weight: 500; }
