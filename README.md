@@ -86,7 +86,7 @@ SIIM-ACR 대회 규칙(7절 B)은 규칙에 동의하지 않은 사람에게 데
 
 | 어디 | 쓰는 영상 |
 | --- | --- |
-| JCloud 서버, 시연 영상, 보고서 그림 | 공개 테스트 DICOM, 모의 DICOM만 |
+| JCloud 서버, 시연 영상, 보고서 그림 | 공개 DICOM(pydicom 테스트 영상, TCIA COVID-19-AR), 모의 DICOM만 |
 | 팀원 각자 PC | SIIM-ACR (AI 경고 기준·성능, 알고리즘 실험) |
 | 보고서 | SIIM은 **숫자 결과만** (AUC, 민감도·특이도, 혼동행렬, 사례별 점수). 영상 캡처는 넣지 않음 |
 | GitHub | 영상, 영상 ID 목록, 정답 마스크, 캡처 모두 올리지 않음. 코드와 숫자 결과만 |
@@ -97,6 +97,7 @@ SIIM-ACR 대회 규칙(7절 B)은 규칙에 동의하지 않은 사람에게 데
 | --- | --- | --- |
 | AI·알고리즘 실험 (각자 PC) | SIIM-ACR Pneumothorax Segmentation (흉부 X-ray DICOM 10,712장, `train-rle.csv` 10,675장: 기흉 있음 2,379 / 없음 8,296) | Kaggle 대회 `siim-acr-pneumothorax-segmentation` → Rules 동의 → Data. 팀원 셋 모두 규칙 동의(캡처 보관). **규칙에 동의하지 않은 사람에게 제공·게시 금지** |
 | 서버·시연·개발용 공개 영상 | `RG1_UNCR.dcm` (CR · CHEST · PA) | pydicom 테스트 데이터, 받을 것 없음 |
+| 서버·시연·보고서 그림용 공개 흉부 영상 | TCIA COVID-19-AR (CR 10장, AI 경고가 뜬 DX 5장). 기흉 정답이 없고 모두 COVID-19 양성 환자라 "기흉 영상"·"정상 영상"이라고 하지 않음 | The Cancer Imaging Archive, CC BY 4.0. 인용: Desai S. et al. (2020) *Scientific Data* 7, 414, 데이터 DOI 10.7937/tcia.2020.py71-5978 |
 | 검증 실험 케이스 영상 | 모의 흉부 그림을 DICOM으로 만든 것 (`scripts/mock_dicom.py`) | 실제 환자 영상 아님 |
 | AI 모델 가중치 | TorchXRayVision `resnet50-res512-all` | https://github.com/mlmed/torchxrayvision (Apache-2.0) |
 
