@@ -95,14 +95,17 @@ def process(image: np.ndarray, params: dict) -> np.ndarray:
 MAX_STEPS = 3
 
 # 화면의 프리셋. 순서가 중요하다.
-# - 흉막선 강조: 대비를 올리고(CLAHE) → 커진 잡음을 줄이고(Gaussian) → 가는 선을 다시 선명하게(Unsharp)
-#   CLAHE 실험에서 clip이 커질수록 잡음이 대비보다 빨리 커져서 Gaussian을 사이에 둔다.
+# - 흉막선 강조: 대비를 올리고(CLAHE) → 커진 잡음을 줄인다(Gaussian).
+#   CLAHE 실험에서 clip이 커질수록 잡음이 대비보다 빨리 커져서 Gaussian을 뒤에 둔다.
+#   처음에는 끝에 Unsharp(amount 1.0)를 붙인 3단계였는데, 실제 기흉 영상 200장(실험 7)에서
+#   기흉 경계 CNR 9.90(2단계) vs 7.42(3단계), 경계에서 떨어진 곳 잡음 1.41 vs 2.00, 경계 가파름 1.34 vs 1.31로
+#   세 지표 모두 2단계가 나아서 Unsharp를 뺐다(12/10 팀 결정). Unsharp는 흉막선뿐 아니라 갈비뼈·혈관 무늬와
+#   잡음까지 같이 날카롭게 한다. Unsharp 알고리즘은 그대로 남아 화면에서 직접 고를 수 있다.
 # - 경계 보기: 잡음을 먼저 줄여야(Gaussian) Sobel에서 잡음 점이 아니라 실제 경계가 보인다(PR #16 실험).
 PRESETS = {
     "흉막선 강조": [
         {"algorithm": "clahe", "clip_limit": 2.0, "tile_size": 8},
         {"algorithm": "gaussian", "ksize": 5, "sigma": 0.0},
-        {"algorithm": "unsharp", "amount": 1.0, "ksize": 5, "sigma": 0.0},
     ],
     "경계 보기": [
         {"algorithm": "gaussian", "ksize": 7, "sigma": 0.0},

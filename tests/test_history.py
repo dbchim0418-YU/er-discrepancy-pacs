@@ -49,7 +49,7 @@ def test_save_writes_file_and_record(db, tmp_path):
     stored = db.read(f"processing/{rec['processing_id']}")
     assert stored["case_id"] == "C-0001" and stored["image_id"] == "img1"
     assert stored["created_by"] == "er1" and stored["created_at"].tzinfo is not None
-    assert [s["algorithm"] for s in stored["steps"]] == ["clahe", "gaussian", "unsharp"]
+    assert [s["algorithm"] for s in stored["steps"]] == [s["algorithm"] for s in PRESETS["흉막선 강조"]]   # 적용한 단계 그대로
     assert all("version" in s for s in stored["steps"])
     assert stored["roi"] == ROI and stored["image_shape"] == [10, 10]
 
