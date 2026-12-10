@@ -1,20 +1,21 @@
 """화면 공통 표시 규칙. 주인: 채민
 
-주연 디자인 시안 원칙: 강조색은 따로 두지 않고, 빨강·주황은 상태를 나타낼 때만 쓴다.
-(화면에 색이 보이면 곧 "확인할 것"이라는 뜻)
+주연 디자인 원칙: 빨강·라임은 불일치 상태를 나타낼 때 쓴다 (12/11 검은 판 디자인으로 주황 → 라임).
+(표에 색이 보이면 곧 "확인할 것"이라는 뜻)
 """
 from __future__ import annotations
 
-RED = "#B42318"      # 중대 불일치 · 기한 초과
-ORANGE = "#B54708"   # 경미 불일치
+# 12/11 검은 판 디자인에 맞춤 (홈 불일치 대조판과 같은 색): 중대 = 빨강, 경미 = 라임
+RED = "#FF6B6F"      # 중대 불일치 · 기한 초과 (검은 바탕에서 읽히는 밝은 빨강)
+LIME = "#CDF545"     # 경미 불일치 (홈 대조판의 '경미' 알약과 같은 색)
 MUTED = "#5B6168"    # 보조 글자
 
 DISCLAIMER = "교육용 프로토타입 · 모의 케이스만 사용 · 실제 진단 목적이 아님"
 GRADE_LABELS = {None: "-", "major": "중대", "minor": "경미"}
 
-_GRADE_CELL = {
-    "중대": f"color:{RED};background-color:#FEF3F2;font-weight:600",
-    "경미": f"color:{ORANGE};background-color:#FFFAEB;font-weight:600",
+_GRADE_CELL = {   # 칸 바탕은 검은 표 위에서 튀지 않게 아주 어두운 같은 색 계열
+    "중대": f"color:{RED};background-color:#2E1416;font-weight:600",
+    "경미": f"color:{LIME};background-color:#1F2610;font-weight:600",
 }
 
 
