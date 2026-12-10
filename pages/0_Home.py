@@ -1,39 +1,54 @@
-"""홈: 로그인 화면과 로그인 후 '작업 목록'. 주인: 채민
+"""홈: 로그인 화면과 로그인 후 대시보드. 주인: 채민
 
-디자인: 주연 시안 (인사말·이모지·아이콘 카드 없이, 바로 일할 목록)
-- 로그인 전: 가운데 로그인 칸 하나. 이 화면만 연한 회색 배경
-- 로그인 후: 역할별 숫자 3개 + 처리할 케이스 표 (+ 응급의는 케이스 등록 버튼)
+디자인: 주연 (12/10 2차 개편, 참고 이미지 "ORION" 대시보드)
+- 로그인 전: 가운데 로그인 카드 하나
+- 로그인 후 (큰 판 하나, 강조색 라임 #CDF545 하나, 중대·기한 초과만 빨강):
+  위 세이지 판  이번 주 판독 그래프, 가운데 가장 최근 AI 경고 X-ray(둥근 네모) + 알약 막대, 유리 카드(판독 현황 · AI 점수 · 이번 주)
+  아래 검은 판  요일 알약, 처리할 케이스 카드(처리 단계 고리), 불일치 대조판(예비 → 최종)
+  맨 아래      전체 처리할 케이스 표(펼치기)
+- 계산은 core/dashboard.py (테스트: tests/test_dashboard.py)
+- 꾸밈 CSS는 st.container(key=...)가 만드는 .st-key-<key> 클래스만 쓴다
 세션 키 접두어: auth_, home_
 """
+import base64
+import html
+
 import pandas as pd
 import streamlit as st
 
 from core import cases as C
+from core import dashboard as D
 from core.auth import ROLES, auth_mode, get_current_user, login_fake, login_firebase
 from core.db import get_db
-from core.ui import DISCLAIMER, GRADE_LABELS, MUTED, RED, grade_cell_style, overdue_cell_style
+from core.image_io import load_image
+from core.storage import read_file
+from core.ui import DISCLAIMER, GRADE_LABELS, MUTED, grade_cell_style, overdue_cell_style
 
 WEEKDAYS = "월화수목금토일"
 
-# 로그인 화면만 배경을 연한 회색으로, 로그인 칸은 흰색으로.
-# .stApp 과 st-key-<key>(st.container(key=...)) 클래스만 쓴다. 로그인하면 이 스타일은 사라진다.
+# 로그인 칸: 흰 카드. 바탕은 app.py 공통 CSS (연회색)
+# st-key-<key>(st.container(key=...)) 클래스만 쓴다. 로그인하면 이 스타일은 사라진다.
 LOGIN_CSS = """<style>
-.stApp { background-color: #F4F5F7; }
-.st-key-home_login_card { background-color: #FFFFFF; }
+.st-key-home_login_card { background: #FFFFFF; border: 1px solid #E2E2E2 !important; border-radius: 20px; padding: 32px 32px 24px; }
+.st-key-home_login_card h3 { font-weight: 600; font-size: 1.8rem; letter-spacing: -.02em; }
+/* 테마가 어두운 판 기준(config.toml)이라, 밝은 로그인 화면은 글자색만 진하게 되돌린다. 입력칸은 검은 칸 그대로 */
+.stApp h3, .stApp label, .stApp label p { color: #1A1A1A; }
+.stApp [data-testid="stCaptionContainer"], .stApp [data-testid="stCaptionContainer"] p { color: #707070; }
 </style>"""
 
 user = get_current_user()
 
 
-def right_text(text: str) -> None:
-    st.markdown(f"<div style='text-align:right'><small style='color:{MUTED}'>{text}</small></div>",
+def right_text(text: str, color: str = MUTED) -> None:
+    st.markdown(f"<div style='text-align:right'><small style='color:{color}'>{text}</small></div>",
                 unsafe_allow_html=True)
 
 
 def show_login() -> None:
     st.html(LOGIN_CSS)
-    top_l, top_r = st.columns(2)
-    top_l.markdown("**ER·PACS**")
+    top = st.container(key="home_login_top")
+    top_l, top_r = top.columns(2)
+    top_l.image("assets/logo.svg", width=180)
     with top_r:
         right_text("응급실 판독 불일치 관리")
     for _ in range(7):
@@ -65,19 +80,373 @@ def show_login() -> None:
 
     for _ in range(12):
         st.write("")
-    foot_l, foot_r = st.columns(2)
+    foot = st.container(key="home_login_foot")
+    foot_l, foot_r = foot.columns(2)
     foot_l.caption(DISCLAIMER)
     with foot_r:
         right_text("초급프로젝트 PBL")
 
 
-def stat_card(label: str, value: int, alert: bool) -> None:
-    """숫자 카드. 기한이 지난 건이 있을 때만 빨간색 (시안: 색 = 확인할 것)."""
-    with st.container(border=True):
-        st.caption(label + (" · :red[확인 필요]" if alert else ""))
-        color = RED if alert else "inherit"
-        st.markdown(f"<span style='font-size:1.6rem;font-weight:700;color:{color}'>{value}</span> <small>건</small>",
-                    unsafe_allow_html=True)
+# ======================================================================
+# 대시보드 (로그인 후)
+# ======================================================================
+# 디자인 (12/10 2차 개편, 주연 참고 이미지 "ORION" 대시보드):
+#   위 세이지 회색 판: 가운데 가장 최근 AI 경고 X-ray(둥근 모서리 네모),
+#     위 가운데 알약 막대(흉막선 강조 · 판독 열기), 반투명 유리 카드(판독 현황 · AI 기흉 점수 · 이번 주 불일치),
+#     왼쪽 아래 어두운 유리 카드(이번 주 판독: 빗금 띠 그래프)
+#   아래 검은 판: 요일 알약 + 케이스 수, 처리할 케이스 카드(진행 단계 고리), 불일치 대조판(예비 → 최종)
+#   강조색은 라임 #CDF545 하나, 중대·기한 초과만 빨강
+
+LIME, RED = "#CDF545", "#FF5A5F"
+
+DASH_CSS = """<style>
+.mi { font-family:'Material Symbols Rounded'; font-weight:normal; font-style:normal; font-size:20px; line-height:1;
+  letter-spacing:normal; text-transform:none; display:inline-block; white-space:nowrap; -webkit-font-feature-settings:'liga'; }
+/* 큰 판 하나 = 위 세이지 판 + 아래 검은 판. 앱 공통 검은 판(app.py)을 여백 없이 꽉 채운다 */
+.stMainBlockContainer { padding:0 0 2.2rem !important; }
+.st-key-home_panel { overflow:hidden; gap:0 !important; background:#0D0D0D; margin-top:-1rem; }
+.stMainBlockContainer [data-testid="stExpander"] { margin:0 28px; }
+.st-key-home_top { background:radial-gradient(110% 95% at 52% 42%, #B3BAB1 0%, #8C9489 52%, #6A7268 100%);
+  padding:22px 28px 28px; }
+.st-key-home_dark { background:#0D0D0D; padding:22px 28px 30px; gap:14px !important; }
+.hello { color:#FFFFFF; font-size:.9rem; padding-top:8px; display:flex; justify-content:space-between; align-items:center; gap:12px; }
+.hello > span { opacity:.9; }
+.hello .edu { font-size:.72rem; border:1px solid rgba(255,255,255,.45); border-radius:999px; padding:4px 12px; white-space:nowrap; }
+.hello b { font-weight:600; }
+/* 유리 카드 */
+.gl { background:rgba(255,255,255,.17); border:1px solid rgba(255,255,255,.30); border-radius:22px; padding:16px 18px;
+  color:#FFFFFF; backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); }
+.gl.dk { background:rgba(38,42,37,.62); border-color:rgba(255,255,255,.10); }
+.gl .h { font-size:.98rem; font-weight:500; display:flex; justify-content:space-between; align-items:center; }
+.gl .h small { font-size:.7rem; opacity:.75; font-weight:400; }
+.gl .num { font-size:2rem; font-weight:400; letter-spacing:-.02em; }
+.gl .num sup { font-size:.62rem; margin-left:2px; opacity:.85; vertical-align:top; position:relative; top:.5em; }
+.gl .cap { font-size:.68rem; opacity:.75; }
+.gl3 { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin:14px 0 12px; }
+.gl3 div { display:flex; flex-direction:column; }
+.gl3 .cap { margin-top:2px; }
+.seg { display:flex; gap:4px; height:34px; background:rgba(255,255,255,.92); border-radius:999px; padding:3px; }
+.seg span { display:flex; align-items:center; justify-content:center; border-radius:999px; font-size:.72rem; color:#1A1A1A;
+  white-space:nowrap; overflow:hidden; min-width:0; }
+.seg span.k { background:#0D0D0D; color:#FFFFFF; }
+.seg span.on { background:#CDF545; color:#0D0D0D;
+  background-image:repeating-linear-gradient(135deg, rgba(0,0,0,.0) 0 5px, rgba(0,0,0,.06) 5px 7px); }
+.gl2 { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:12px; }
+.track { position:relative; height:16px; border-radius:999px; margin-top:12px;
+  background:repeating-linear-gradient(90deg, rgba(255,255,255,.55) 0 1px, transparent 1px 4px); }
+.track b { position:absolute; left:0; top:0; bottom:0; border-radius:999px; background:#FFFFFF; }
+.track i { position:absolute; top:-3px; bottom:-3px; width:2px; background:#CDF545; border-radius:2px; }
+.tk { display:flex; gap:6px; height:92px; margin-top:8px; }
+.tk span { flex:1; display:grid; grid-template-rows:1fr 1fr; justify-items:center; row-gap:4px; }
+.tk span i { width:4px; border-radius:2px; background:#FFFFFF; display:block; align-self:end; }
+.tk span i.dn { align-self:start; }
+.tk span i.dn { background:rgba(255,255,255,.4); }
+.tk span.on i:first-child { background:#CDF545; }
+/* 다음 처리 카드 */
+.nx .id { font-size:2rem; font-weight:400; letter-spacing:-.02em; margin-top:10px; }
+.nx .meta { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
+.nx .meta span { border:1px solid rgba(255,255,255,.55); border-radius:999px; padding:4px 11px; font-size:.7rem; white-space:nowrap; }
+.nx .meta span.on { background:#CDF545; border-color:#CDF545; color:#0D0D0D; }
+.nx .meta span.red { background:#FF5A5F; border-color:#FF5A5F; }
+.nx .due { display:flex; gap:6px; align-items:center; font-size:.74rem; margin-top:14px; opacity:.9; }
+.nx .due .mi { font-size:16px; }
+/* 가운데 X-ray: 둥근 모서리 네모 */
+.xr { position:relative; display:flex; justify-content:center; margin-top:10px; }
+.xr img { width:100%; max-width:400px; aspect-ratio:1/1; object-fit:cover; filter:grayscale(1) contrast(1.05);
+  border-radius:22px; border:1px solid rgba(255,255,255,.30); box-shadow:0 18px 40px rgba(0,0,0,.18); }
+.xr .none { color:#FFFFFF; opacity:.8; padding:120px 0; text-align:center; }
+.xr .lb { position:absolute; bottom:14px; left:50%; transform:translateX(-50%); font-size:.68rem; color:#FFFFFF;
+  background:rgba(13,13,13,.45); border-radius:999px; padding:4px 12px; white-space:nowrap; }
+/* 위 가운데 알약 막대 */
+.st-key-home_bar { background:rgba(255,255,255,.22); border:1px solid rgba(255,255,255,.35); border-radius:999px;
+  padding:4px 4px 4px 16px; gap:4px !important; align-items:center; flex-wrap:nowrap !important; width:fit-content !important;
+  margin:0 auto; backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); }
+.st-key-home_bar .stElementContainer, .st-key-home_bar .stButton { width:auto !important; }
+.pillid { font-size:.8rem; color:#FFFFFF; white-space:nowrap; padding-right:10px; border-right:1px solid rgba(255,255,255,.4); }
+.st-key-home_bar button { border-radius:999px !important; height:36px; min-height:36px; padding:0 14px; font-size:.8rem;
+  white-space:nowrap; }
+.st-key-home_open_imaging button { background:transparent !important; border:none !important; color:#FFFFFF !important; }
+.st-key-home_open_imaging button:hover { background:rgba(255,255,255,.18) !important; }
+.st-key-home_open_imaging button * , .st-key-home_open_reading button * { color:inherit !important; }
+.st-key-home_open_reading button { background:#FFFFFF !important; color:#0D0D0D !important; border:none !important; }
+.st-key-home_open_reading button:hover { background:#CDF545 !important; }
+/* 아래 검은 판 */
+.st-key-home_tools { align-items:center; gap:10px !important; }
+.st-key-home_days [data-testid="stButtonGroup"] > div { gap:6px; flex-wrap:wrap; }
+.st-key-home_days [data-testid="stButtonGroup"] button { height:38px; min-width:46px; border-radius:999px !important;
+  background:transparent; border:1px solid #3A3A3A !important; color:#E8E8E8; font-size:.8rem; }
+.st-key-home_days [data-testid="stButtonGroup"] button * { color:#E8E8E8; }
+.st-key-home_days [data-testid="stButtonGroup"] button[aria-checked="true"] { background:#CDF545; border-color:#CDF545 !important; }
+.st-key-home_days [data-testid="stButtonGroup"] button[aria-checked="true"] * { color:#0D0D0D; }
+.st-key-home_to_cases button { background:transparent !important; border:1px solid #3A3A3A !important; color:#E8E8E8 !important;
+  border-radius:999px !important; height:38px; min-height:38px; white-space:nowrap; }
+.st-key-home_to_cases button * { color:inherit !important; }
+.st-key-home_to_cases button:hover { border-color:#CDF545 !important; color:#CDF545 !important; }
+.cnt { color:#FFFFFF; font-size:1.9rem; font-weight:300; white-space:nowrap; text-align:right; }
+.cnt small { font-size:.8rem; color:#8A8A8A; }
+.dsec { color:#8A8A8A; font-size:.78rem; margin:6px 0 -2px; }
+.dsec::before { content:""; display:inline-block; width:6px; height:6px; border-radius:50%; background:#CDF545;
+  margin-right:8px; vertical-align:middle; }
+.cards { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; }
+.cd { background:#161616; border:1px solid #2A2A2A; border-radius:22px; padding:18px; display:grid;
+  grid-template-columns:1fr auto; gap:6px 12px; color:#FFFFFF; min-width:0; }
+.cd .tp { display:flex; gap:12px; align-items:center; grid-column:1 / 3; }
+.cd .lg { width:40px; height:40px; border-radius:12px; background:#FFFFFF; color:#0D0D0D; display:flex; align-items:center;
+  justify-content:center; flex:none; }
+.cd .lg.red { background:#FF5A5F; color:#FFFFFF; }
+.cd .tp b { display:block; font-size:1.02rem; font-weight:500; }
+.cd .tp small { display:block; font-size:.72rem; color:#8A8A8A; margin-top:2px; }
+.tags { display:flex; flex-wrap:wrap; gap:6px; align-content:flex-start; margin-top:8px; min-width:0; }
+.tags span { border:1px solid #333; border-radius:999px; padding:5px 11px; font-size:.7rem; color:#DADADA; white-space:nowrap; }
+.tags span.red { border-color:#FF5A5F; color:#FF5A5F; }
+.ring { position:relative; width:104px; height:104px; margin-top:4px; }
+.ring div { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; }
+.ring div b { font-size:1.5rem; font-weight:400; } .ring div b small { font-size:.75rem; color:#8A8A8A; }
+.ring div span { font-size:.62rem; color:#8A8A8A; }
+.cd .ft { grid-column:1 / 3; font-size:.7rem; color:#8A8A8A; display:flex; gap:6px; align-items:center; margin-top:4px; }
+.cd .ft .mi { font-size:15px; }
+.cd .ft.late { color:#FF5A5F; }
+.empty { color:#8A8A8A; padding:14px 4px; font-size:.88rem; }
+.brd { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; }
+.bc { background:#161616; border:1px solid #2A2A2A; border-radius:18px; padding:14px 16px; color:#FFFFFF; min-width:0; }
+.bc .r1 { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+.bc .gr { border-radius:999px; padding:3px 10px; font-size:.68rem; font-weight:600; background:#CDF545; color:#0D0D0D; }
+.bc.major .gr { background:#FF5A5F; color:#FFFFFF; }
+.bc .r1 small { font-size:.68rem; color:#8A8A8A; white-space:nowrap; } .bc .r1 small.late { color:#FF5A5F; }
+.bc b { display:block; font-size:.9rem; font-weight:500; margin-top:10px; }
+.bc .pf { display:grid; grid-template-columns:1fr auto 1fr; gap:6px; align-items:center; margin-top:8px; font-size:.7rem; }
+.bc .pf span { color:#BDBDBD; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.bc .pf .mi { font-size:15px; color:#CDF545; }
+.bc .pf span:last-child { color:#FFFFFF; }
+/* 뉴모피즘 (12/10): 세이지 위 카드는 밝은 세이지·어두운 세이지 그림자, 검은 판 카드는 검정·짙은 회색 그림자 */
+.gl { box-shadow:10px 10px 24px rgba(58,64,56,.45), -8px -8px 22px rgba(214,220,210,.30); }
+.gl.dk { box-shadow:10px 10px 24px rgba(40,44,38,.55), -8px -8px 22px rgba(214,220,210,.22); }
+.st-key-home_bar button { box-shadow:none !important; }
+.st-key-home_bar { box-shadow:7px 7px 16px rgba(58,64,56,.40), -6px -6px 14px rgba(214,220,210,.28); }
+.cd, .bc { background:#121212; border-color:rgba(255,255,255,.04); box-shadow:9px 9px 20px #030303, -7px -7px 18px #1E1E1E; }
+.st-key-home_days [data-testid="stButtonGroup"] button, .st-key-home_to_cases button { background:#121212 !important;
+  border-color:rgba(255,255,255,.05) !important; box-shadow:5px 5px 12px #030303, -4px -4px 10px #1F1F1F; }
+.st-key-home_days [data-testid="stButtonGroup"] button[aria-checked="true"] { background:#CDF545 !important;
+  box-shadow:inset 3px 3px 7px #9DBE2E, inset -3px -3px 7px #F0FF7A; }
+</style>"""
+
+# 처리 단계 고리: 접수 → 예비 → 최종 → 재연락 → 종료 (5단계 중 몇 번째까지 왔나)
+STATE_STEP = {"RECEIVED": 1, "PRELIM_DONE": 2, "FINAL_IN_PROGRESS": 2, "FINAL_DONE": 3, "NEEDS_REVIEW": 3,
+              "NEEDS_CALLBACK": 3, "CALLBACK_DONE": 4, "CLOSED": 5}
+STATE_ICON = {"RECEIVED": "inbox", "PRELIM_DONE": "edit_note", "FINAL_IN_PROGRESS": "pending", "FINAL_DONE": "task_alt",
+              "NEEDS_REVIEW": "rate_review", "NEEDS_CALLBACK": "call", "CALLBACK_DONE": "done_all", "CLOSED": "lock"}
+
+@st.cache_data(ttl=60, show_spinner=False)
+def hero_image_uri(path: str, filename: str) -> str | None:
+    """서버에 저장된 DICOM을 읽어 화면용 JPEG data URI로. 못 읽으면 None (로컬에서 서버 영상이 없을 때 등)."""
+    try:
+        from PIL import Image
+        import io
+        array, _ = load_image(read_file(path), filename)
+        img = Image.fromarray(array)
+        img.thumbnail((700, 700))
+        buf = io.BytesIO()
+        img.convert("L").save(buf, format="JPEG", quality=82)
+        return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+    except Exception:
+        return None
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def home_data(_db, cases_key: str, _cases: list[dict], _now) -> dict:
+    """대시보드 값. 같은 케이스 목록이면 30초 동안 다시 읽지 않는다 (Firestore 읽기 횟수 줄이기)."""
+    return D.load_home_data(_db, _cases, _now)
+
+
+def svg_img(svg: str, alt: str, style: str = "") -> str:
+    """st.html은 <svg>를 지우므로 data URI <img>로 넣는다."""
+    uri = "data:image/svg+xml;base64," + base64.b64encode(svg.encode()).decode()
+    return f'<img src="{uri}" alt="{html.escape(alt)}" style="display:block;{style}">'
+
+
+def ago(when, now) -> str:
+    mins = max(0, int((now - when).total_seconds() // 60))
+    return f"{mins}분 전" if mins < 60 else (f"{mins // 60}시간 전" if mins < 1440 else f"{mins // 1440}일 전")
+
+
+def band_chart(weekly: list[dict]) -> str:
+    """이번 주 판독: 최종 판독 수(위 선)와 불일치 수(아래 선) 사이를 빗금 띠로. 오늘 점에 라임 이름표."""
+    w, h, top, bot = 300, 112, 14, 96
+    finals = [r["match"] + r["minor"] + r["major"] for r in weekly]
+    miss = [r["minor"] + r["major"] for r in weekly]
+    mx = max(finals + [1])
+    xs = [12 + i * (w - 24) / 6 for i in range(7)]
+    y = lambda v: bot - v / mx * (bot - top)  # noqa: E731
+    up = [(x, y(v)) for x, v in zip(xs, finals)]
+    dn = [(x, y(v)) for x, v in zip(xs, miss)]
+    poly = " ".join(f"{x:.1f},{yy:.1f}" for x, yy in up + dn[::-1])
+    line = lambda pts: " ".join(f"{x:.1f},{yy:.1f}" for x, yy in pts)  # noqa: E731
+    dots = "".join(f'<circle cx="{x:.1f}" cy="{yy:.1f}" r="3" fill="#FFFFFF"/>' for x, yy in up + dn)
+    tag = ""
+    for i, r in enumerate(weekly):
+        if r["today"]:
+            x, yy = up[i]
+            tag = (f'<line x1="{x:.1f}" y1="{yy:.1f}" x2="{x:.1f}" y2="{bot}" stroke="#CDF545" stroke-dasharray="2 3"/>'
+                   f'<rect x="{x - 26:.1f}" y="{(yy + dn[i][1]) / 2 - 10:.1f}" width="52" height="20" rx="10" fill="#CDF545"/>'
+                   f'<text x="{x:.1f}" y="{(yy + dn[i][1]) / 2 + 4:.1f}" text-anchor="middle" font-size="10" '
+                   f'font-weight="600" fill="#0D0D0D">불일치 {miss[i]}</text>')
+    labels = "".join(f'<text x="{x:.1f}" y="{h + 6}" text-anchor="middle" font-size="10" '
+                     f'fill="{"#CDF545" if r["today"] else "rgba(255,255,255,.7)"}">{r["day"]}</text>'
+                     for x, r in zip(xs, weekly))
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h + 12}" font-family="Pretendard, sans-serif">'
+            '<defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">'
+            '<line x1="0" y1="0" x2="0" y2="6" stroke="rgba(255,255,255,.75)" stroke-width="2"/></pattern></defs>'
+            f'<polygon points="{poly}" fill="url(#hatch)"/>'
+            f'<polyline points="{line(up)}" fill="none" stroke="#FFFFFF" stroke-width="1.2"/>'
+            f'<polyline points="{line(dn)}" fill="none" stroke="rgba(255,255,255,.6)" stroke-width="1.2"/>'
+            f'{dots}{tag}{labels}</svg>')
+    return svg_img(svg, "이번 주 요일별 최종 판독 수(위 선)와 불일치 수(아래 선)", "width:100%")
+
+
+def left_side(weekly: list[dict], rows: list[dict]) -> None:
+    finals = sum(r["match"] + r["minor"] + r["major"] for r in weekly)
+    st.html(f'<div class="gl dk" style="margin-top:58px"><div class="h">이번 주 판독<small>최종 판독 {finals}건</small></div>'
+            '<div class="cap" style="margin:8px 0 2px">위 선 최종 판독 · 아래 선 불일치 · 사이 빗금 = 일치</div>'
+            f'{band_chart(weekly)}</div>')
+    # 다음 처리: 처리할 케이스 맨 앞 1건 (X-ray 아래 끝까지 왼쪽 칸을 채운다)
+    esc = html.escape
+    if rows:
+        r = rows[0]
+        late = bool(r.get("overdue"))
+        state = C.STATE_LABELS.get(r["state"], r["state"])
+        tags = [f'<span class="{"red" if late or r["state"] == "NEEDS_CALLBACK" else "on"}">{esc(state)}</span>']
+        if r.get("visit_at"):
+            tags.append(f'<span>{C.to_kst(r["visit_at"]):%m/%d %H:%M} 내원</span>')
+        if r.get("grade"):
+            tags.append(f'<span>{esc(GRADE_LABELS.get(r["grade"], r["grade"]))} 불일치</span>')
+        due = r["due_text"] if r["due_text"] not in ("", "-") else "재연락 대상 아님"
+        body = (f'<div class="id">{esc(r["case_id"])}</div><div class="cap">{esc(r["patient_id"])}</div>'
+                f'<div class="meta">{"".join(tags)}</div>'
+                f'<div class="due"><span class="mi">schedule</span>{esc(due)}</div>')
+    else:
+        body = '<div class="cap" style="margin-top:12px">처리할 케이스가 없습니다</div>'
+    st.html(f'<div class="gl nx" style="margin-top:12px"><div class="h">다음 처리<small>처리할 케이스 {len(rows)}건</small></div>'
+            f'{body}</div>')
+
+
+def center(ai: dict | None) -> None:
+    """위 가운데 알약 막대 + 가장 최근 AI 경고 X-ray."""
+    esc = html.escape
+    if ai:
+        with st.container(horizontal=True, key="home_bar"):
+            st.html(f'<div class="pillid"><b>{esc(ai["case_id"])}</b> · AI 경고</div>')
+            if st.button("흉막선 강조", key="home_open_imaging", icon=":material/tune:",
+                         help="이 케이스를 영상처리 화면에서 열기"):
+                st.switch_page("pages/2_Imaging.py", query_params={"case": ai["case_id"]})
+            if st.button("판독 열기", key="home_open_reading", help="이 케이스 판독 열기"):
+                st.session_state["read_case"] = ai["case_id"]
+                st.switch_page("pages/3_Reading.py")
+    uri = None
+    if ai and ai.get("image"):
+        uri = hero_image_uri(ai["image"].get("path", ""), ai["image"].get("filename", "image.dcm"))
+    if uri:
+        im = ai.get("image") or {}
+        meta = " · ".join(x for x in [ai["case_id"], ai.get("patient_id"), im.get("modality")] if x)
+        st.html(f'<div class="xr"><img src="{uri}" alt="가장 최근 AI 경고 흉부 X-ray">'
+                f'<div class="lb">가장 최근 AI 경고 · {esc(meta)}</div></div>')
+    else:
+        st.html('<div class="xr"><div class="none">AI 경고가 뜬 영상이<br>아직 없습니다</div></div>')
+
+
+def right_side(summary: list[dict], ai: dict | None, weekly: list[dict]) -> None:
+    """유리 카드: 판독 현황(숫자 3개 + 비율 알약) / AI 기흉 점수 / 이번 주 불일치."""
+    on = next((i for i, it in enumerate(summary) if it.get("alert") and it["value"]), len(summary) - 1)
+    nums = "".join(f'<div><span class="num">{it["value"]}<sup>건</sup></span>'
+                   f'<span class="cap">{html.escape(it["label"])}</span></div>' for it in summary)
+    segs = "".join(f'<span class="{"on" if i == on else ("k" if i == 0 else "")}" style="flex:{max(it["value"], 1)}">'
+                   f'{html.escape(it["label"])}</span>' for i, it in enumerate(summary))
+    if ai:
+        score, thr = ai["score"], ai["threshold"]
+        ai_card = (f'<div class="gl"><div class="h">AI 기흉 점수</div>'
+                   f'<div class="num" style="margin-top:8px">{score:.3f}<sup>기준 {thr:.2f}</sup></div>'
+                   f'<div class="track"><b style="width:{min(score / .25, 1) * 100:.0f}%"></b>'
+                   f'<i style="left:{min(thr / .25, 1) * 100:.0f}%"></i></div>'
+                   f'<div class="cap" style="margin-top:8px">확률 아님 · 다시 보라는 보조 경고</div></div>')
+    else:
+        ai_card = '<div class="gl"><div class="h">AI 기흉 점수</div><div class="cap" style="margin-top:12px">경고 없음</div></div>'
+    miss = [r["minor"] + r["major"] for r in weekly]
+    finals = [r["match"] + r["minor"] + r["major"] for r in weekly]
+    mx = max(finals + [1])
+    ticks = "".join(f'<span class="{"on" if r["today"] else ""}"><i style="height:{4 + m / mx * 36:.0f}px"></i>'
+                    f'<i class="dn" style="height:{4 + f / mx * 36:.0f}px"></i></span>'
+                    for r, m, f in zip(weekly, miss, finals))
+    wk = (f'<div class="gl"><div class="h">이번 주 불일치</div>'
+          f'<div class="num" style="margin-top:8px">{sum(miss)}<sup>/ {sum(finals)}건</sup></div>'
+          f'<div class="tk">{ticks}</div><div class="cap" style="margin-top:6px">위 불일치 · 아래 최종 판독 · 라임 = 오늘</div></div>')
+    st.html(f'<div class="gl" style="margin-top:58px"><div class="h">판독 현황<small>오늘</small></div>'
+            f'<div class="gl3">{nums}</div><div class="seg">{segs}</div></div>'
+            f'<div class="gl2">{ai_card}{wk}</div>')
+
+
+def ring(step: int, total: int = 5) -> str:
+    r, c = 44, 2 * 3.14159 * 44
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 104 104"><circle cx="52" cy="52" r="{r}" fill="none" stroke="#2A2A2A" '
+            f'stroke-width="7"/><circle cx="52" cy="52" r="{r}" fill="none" stroke="#CDF545" stroke-width="7" '
+            f'stroke-linecap="round" stroke-dasharray="{c * step / total:.1f} {c:.1f}" transform="rotate(-90 52 52)"/></svg>')
+    return (f'<div class="ring">{svg_img(svg, f"처리 단계 {step}/{total}", "position:absolute;inset:0;width:100%")}'
+            f'<div><b>{step}<small>/{total}</small></b><span>처리 단계</span></div></div>')
+
+
+def dark_zone(rows: list[dict], weekly: list[dict], timeline: list[dict], now) -> None:
+    """검은 판: 요일 알약 · 케이스 목록 버튼 · 개수 / 처리할 케이스 카드 / 불일치 대조판."""
+    today = next((r["day"] for r in weekly if r["today"]), WEEKDAYS[0])
+    with st.container(horizontal=True, key="home_tools"):
+        with st.container(key="home_days", width="content"):
+            day = st.segmented_control("요일", list(WEEKDAYS), default=today, key="home_day",
+                                       label_visibility="collapsed")
+        if st.button("케이스 목록 열기", key="home_to_cases", icon=":material/arrow_forward:", icon_position="right"):
+            st.switch_page("pages/1_Cases.py")
+        st.space("stretch")
+        picked = [r for r in rows if r.get("visit_at") and WEEKDAYS[C.to_kst(r["visit_at"]).weekday()] == day
+                  and (now - r["visit_at"]).days < 7] if day else rows
+        st.html(f'<div class="cnt">{len(picked):02d} <small>/ {len(rows):02d} 처리할 케이스</small></div>')
+
+    st.html('<div class="dsec">처리할 케이스</div>')
+    if not picked:
+        st.html('<div class="empty">이 요일에 내원한 처리할 케이스가 없습니다.</div>')
+    else:
+        cards = []
+        for r in picked[:3]:
+            esc = html.escape
+            state = C.STATE_LABELS.get(r["state"], r["state"])
+            late = bool(r.get("overdue"))
+            red = late or r["state"] == "NEEDS_CALLBACK"
+            tags = [f'{C.to_kst(r["visit_at"]):%m/%d %H:%M} 내원', state]
+            if r.get("grade"):
+                tags.append(GRADE_LABELS.get(r["grade"], r["grade"]) + " 불일치")
+            tag_html = "".join(f'<span class="{"red" if red and i == 1 else ""}">{esc(t)}</span>'
+                               for i, t in enumerate(tags))
+            due = r["due_text"] if r["due_text"] not in ("", "-") else "재연락 대상 아님"
+            cards.append(
+                f'<div class="cd"><div class="tp"><div class="lg {"red" if red else ""}">'
+                f'<span class="mi">{STATE_ICON.get(r["state"], "description")}</span></div>'
+                f'<div><b>{esc(r["case_id"])}</b><small>{esc(r["patient_id"])} · {ago(r["visit_at"], now)}</small></div></div>'
+                f'<div class="tags">{tag_html}</div>{ring(STATE_STEP.get(r["state"], 1))}'
+                f'<div class="ft {"late" if late else ""}"><span class="mi">schedule</span>{esc(due)}</div></div>')
+        st.html(f'<div class="cards">{"".join(cards)}</div>')
+
+    st.html('<div class="dsec">불일치 대조판</div>')
+    if not timeline:
+        st.html('<div class="empty">확인할 불일치가 없습니다.</div>')
+        return
+    items = []
+    for x in timeline[:4]:
+        esc = html.escape
+        when = x["due_text"] or (x["time"] if x["bucket"] == "오늘" else x["bucket"])
+        items.append(
+            f'<div class="bc {x["grade"]}" title="{esc("; ".join(x["reasons"]))}"><div class="r1">'
+            f'<span class="gr">{"중대" if x["grade"] == "major" else "경미"}</span>'
+            f'<small class="{"late" if x["overdue"] else ""}">{esc(when)}</small></div>'
+            f'<b>{esc(x["case_id"])} · {esc(x["patient_id"])}</b>'
+            f'<div class="pf"><span>예비 {esc(x["prelim_text"])}</span><span class="mi">arrow_forward</span>'
+            f'<span>최종 {esc(x["final_text"])}</span></div></div>')
+    st.html(f'<div class="brd">{"".join(items)}</div>')
+
 
 
 def case_table(rows: list[dict]) -> None:
@@ -90,45 +459,44 @@ def case_table(rows: list[dict]) -> None:
         "재연락 기한": r["due_text"],
     } for r in rows])
     styled = df.style.map(grade_cell_style, subset=["불일치"]).map(overdue_cell_style, subset=["재연락 기한"])
-    st.dataframe(styled, hide_index=True, width="stretch")
+    st.dataframe(styled, hide_index=True, width="stretch", alt="처리할 케이스 목록")
 
 
 def show_dashboard() -> None:
+    st.html(DASH_CSS)
     now = C.now_utc()
-    kst = C.to_kst(now)
-    head, btn = st.columns([5, 1])
-    with head:
-        st.subheader("작업 목록", anchor=False)
-        st.caption(f"{kst.month}월 {kst.day}일 ({WEEKDAYS[kst.weekday()]}) {kst:%H:%M} 기준")
-    if user["role"] == "er":
-        with btn, st.container(horizontal_alignment="right"):
-            if st.button("케이스 등록", key="home_new_case", type="primary"):
-                st.switch_page("pages/1_Cases.py")
-
     db = get_db()
     if db is None:
         st.info("Firestore가 연결되지 않아 작업 목록을 보여줄 수 없습니다. (secrets.toml 확인)")
         return
     try:
         cases = C.list_cases(db)
+        key = "|".join(f"{c.get('case_id')}:{c.get('state')}:{c.get('updated_at')}" for c in cases)
+        data = home_data(db, key, cases, now.replace(second=0, microsecond=0))
     except Exception as exc:  # DB 오류가 나도 메뉴는 쓸 수 있게 화면을 멈추지 않는다
         st.warning(f"작업 목록을 불러오지 못했습니다: {exc}")
         return
-
-    for col, item in zip(st.columns(3), C.home_summary(cases, user, now)):
-        with col:
-            stat_card(item["label"], item["value"], item.get("alert", False))
-
-    st.write("")
     rows = C.home_rows(cases, user, now)
-    title, count = st.columns([3, 1])
-    title.markdown("**처리할 케이스**")
-    with count:
-        right_text(f"최근 순 · {len(rows)}건")
-    if rows:
-        case_table(rows)
-    else:
-        st.caption("처리할 케이스가 없습니다.")
+
+    with st.container(key="home_panel"):
+        with st.container(key="home_top"):
+            st.html(f'<div class="hello"><span>안녕하세요, <b>{html.escape(user.get("name") or "")}</b>님 · '
+                    f'오늘 확인할 판독 불일치입니다</span><span class="edu">교육용 프로토타입 · 실제 진단 아님</span></div>')
+            left, mid, right = st.columns([1, 1.05, 1.05], gap="medium")
+            with left:
+                left_side(data["weekly"], rows)
+            with mid:
+                center(data["ai"])
+            with right:
+                right_side(C.home_summary(cases, user, now), data["ai"], data["weekly"])
+        with st.container(key="home_dark"):
+            dark_zone(rows, data["weekly"], data["timeline"], now)
+
+    with st.expander(f"전체 처리할 케이스 표 · {len(rows)}건", icon=":material/table_rows:"):
+        if rows:
+            case_table(rows)
+        else:
+            st.caption("처리할 케이스가 없습니다.")
 
 
 if user is None:

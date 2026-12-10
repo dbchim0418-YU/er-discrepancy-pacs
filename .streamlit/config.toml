@@ -1,30 +1,32 @@
 # 화면 테마와 공통 설정. 주인: 채민 (모든 페이지에 적용되므로 바꿀 때는 PR 리뷰 2명)
-# 색상: 주연 디자인 시안 (빨강 #B42318·주황 #B54708은 상태 표시 전용이라 테마에 넣지 않음)
+# 디자인: 12/10 개편 (주연 참고 이미지 "ORION" 대시보드)
+#   바깥 #FAFAFC(app.py), 큰 판은 위 세이지 띠 + 아래 검은 판 #0D0D0D, 카드 #161616(테두리 #2A2A2A),
+#   강조색 라임 #CDF545 하나, 글자 #F2F2F2 / #8A8A8A. 빨강·주황은 불일치 상태 표시 전용
+#   메뉴 알약·버튼 세부 모양은 app.py 공통 CSS
 # 비밀 값은 여기 넣지 않는다. 비밀 값은 secrets.toml(GitHub에 올리지 않음)에만.
 
 [theme]
-base = "light"
-primaryColor = "#17191C"              # 주 버튼·탭·선택: 먹색 (강조색 따로 없음)
-backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#F4F5F7"  # 입력칸·표 머리·카드 배경
-textColor = "#17191C"
-borderColor = "#E4E6EA"
-baseRadius = "4px"                    # 모서리: 각지게
-buttonRadius = "4px"
-baseFontSize = 14                     # 업무용 화면처럼 촘촘하게
-headingFontSizes = ["1.75rem", "1.375rem", "1.25rem"]   # h1, h2, h3(subheader)
-headingFontWeights = [700, 700, 700]
-paddingTop = "2.5rem"                 # 화면 위쪽 빈칸 줄이기
+base = "dark"
+primaryColor = "#CDF545"              # 주 버튼·선택: 라임
+backgroundColor = "#0D0D0D"           # 본문 판: 검정
+secondaryBackgroundColor = "#1C1C1C"  # 입력칸·표 머리
+textColor = "#F2F2F2"
+borderColor = "#2A2A2A"
+baseRadius = "0.75rem"
+buttonRadius = "full"
+baseFontSize = 15
+headingFontSizes = ["2.4rem", "1.4rem", "1.15rem"]   # h1, h2, h3(subheader)
+headingFontWeights = [600, 600, 600]
+paddingTop = "2rem"
+showWidgetBorder = false
 # 글꼴: Pretendard (CDN에서 불러옴, 안 되면 기본 고딕)
 font = "Pretendard:https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css, sans-serif"
 
 [theme.sidebar]
-baseRadius = "4px"
-paddingTop = "1.5rem"
-backgroundColor = "#15181C"
-secondaryBackgroundColor = "#22262B"  # 선택된 메뉴 배경
-textColor = "#A7ADB5"
-borderColor = "#262A30"
+backgroundColor = "#0D0D0D"
+secondaryBackgroundColor = "#1C1C1C"
+textColor = "#F2F2F2"
+borderColor = "#2A2A2A"
 
 [client]
 toolbarMode = "minimal"               # 오른쪽 위 Deploy 버튼 등 개발용 메뉴 숨김
