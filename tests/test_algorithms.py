@@ -266,6 +266,11 @@ def test_run_steps_keeps_original_and_contract():
     assert result.dtype == np.uint8 and result.shape == img.shape
 
 
+def test_pleural_preset_is_clahe_then_gaussian():
+    # 실험 7(실제 기흉 영상 200장)에서 Unsharp를 붙이면 기흉 경계 CNR이 9.90 → 7.42로 떨어져 2단계로 정했다 (12/10)
+    assert [s["algorithm"] for s in PRESETS["흉막선 강조"]] == ["clahe", "gaussian"]
+
+
 @pytest.mark.parametrize("name", list(PRESETS))
 def test_presets_are_valid(name):
     assert 1 <= len(PRESETS[name]) <= MAX_STEPS

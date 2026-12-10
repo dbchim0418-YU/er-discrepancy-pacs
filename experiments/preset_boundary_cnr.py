@@ -1,7 +1,8 @@
 """실험 7. "흉막선 강조" 프리셋이 실제 기흉 경계를 얼마나 또렷하게 하나 (실제 SIIM-ACR 기흉 영상 + RLE 마스크)
 
-질문: 주력 보기 모드 "흉막선 강조"(CLAHE → Gaussian → Unsharp)가 실제 기흉 경계의 대비를 올리나?
+질문: 주력 보기 모드 "흉막선 강조"(당시 CLAHE → Gaussian → Unsharp)가 실제 기흉 경계의 대비를 올리나?
       단계마다 얼마나 보태고, 어느 단계가 잡음을 키우나? (안내문 5쪽: "보기 좋아졌다"가 아니라 숫자로 비교)
+결론: 세 지표 모두 CLAHE → Gaussian 2단계가 나아서 프리셋을 2단계로 바꿨다 (12/10 팀 결정).
 
 방법
 - 실험 5와 같은 기흉 영상(시드 7, 200장)을 쓴다.
@@ -31,7 +32,7 @@ import numpy as np
 
 from _common import SIIM, require_siim
 from core.image_io import load_image
-from imaging.algorithms import PRESETS, run_steps
+from imaging.algorithms import run_steps
 from imaging.rle import case_mask, load_rle_csv
 
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 200
@@ -46,12 +47,18 @@ positive = sorted(i for i, rs in cases.items() if i in dicoms and any(r.strip() 
 random.seed(SEED)
 sample = random.sample(positive, N)
 
-steps = PRESETS["흉막선 강조"]
+# 이 실험 당시의 "흉막선 강조" 3단계를 그대로 적어 둔다. 이 결과로 프리셋을 2단계(CLAHE → Gaussian)로 바꿨으므로
+# PRESETS에서 가져오면 표의 "3단계" 줄이 말없이 2단계가 된다 (12/10).
+STEPS_3 = [
+    {"algorithm": "clahe", "clip_limit": 2.0, "tile_size": 8},
+    {"algorithm": "gaussian", "ksize": 5, "sigma": 0.0},
+    {"algorithm": "unsharp", "amount": 1.0, "ksize": 5, "sigma": 0.0},
+]
 VARIANTS = {
     "원본": [],
-    "CLAHE까지": steps[:1],
-    "CLAHE → Gaussian까지": steps[:2],
-    "흉막선 강조 (3단계)": steps,
+    "CLAHE까지": STEPS_3[:1],
+    "CLAHE → Gaussian (지금 프리셋)": STEPS_3[:2],
+    "3단계 (예전 프리셋)": STEPS_3,
     "(비교) CLAHE clip 4만": [{"algorithm": "clahe", "clip_limit": 4.0, "tile_size": 8}],
 }
 
@@ -89,15 +96,15 @@ for image_id in sample:
 small = np.array(areas) <= np.median(areas)
 base = np.array(rows["원본"])
 print(f"기흉 영상 {len(areas)}장 사용 (시드 {SEED}, 면적 중앙값 {np.median(areas):.0f}px), 띠 두께 {BAND}px\n")
-print(f"{'처리':<20} | 경계 대비 | 잡음 | CNR 중앙값 | 작은 기흉 | 큰 기흉 | 원본보다 CNR 높은 영상")
+print(f"{'처리':<24} | 경계 대비 | 잡음 | CNR 중앙값 | 작은 기흉 | 큰 기흉 | 원본보다 CNR 높은 영상")
 for name, r in rows.items():
     a = np.array(r)
     better = "-" if name == "원본" else f"{np.mean(a[:, 2] > base[:, 2]) * 100:.0f}%"
-    print(f"{name:<20} | {np.median(a[:, 0]):9.1f} | {np.median(a[:, 1]):4.2f} | {np.nanmedian(a[:, 2]):10.2f} |"
+    print(f"{name:<24} | {np.median(a[:, 0]):9.1f} | {np.median(a[:, 1]):4.2f} | {np.nanmedian(a[:, 2]):10.2f} |"
           f" {np.nanmedian(a[small, 2]):9.2f} | {np.nanmedian(a[~small, 2]):7.2f} | {better}")
 
-print(f"\n{'처리':<20} | 먼 잡음 | CNR(먼) | 원본보다 CNR(먼) 높은 영상 | 경계 가파름")
+print(f"\n{'처리':<24} | 먼 잡음 | CNR(먼) | 원본보다 CNR(먼) 높은 영상 | 경계 가파름")
 for name, r in rows.items():
     a = np.array(r)
     better = "-" if name == "원본" else f"{np.mean(a[:, 4] > base[:, 4]) * 100:.0f}%"
-    print(f"{name:<20} | {np.median(a[:, 3]):7.2f} | {np.nanmedian(a[:, 4]):7.2f} | {better:>25} | {np.median(a[:, 5]):10.2f}")
+    print(f"{name:<24} | {np.median(a[:, 3]):7.2f} | {np.nanmedian(a[:, 4]):7.2f} | {better:>25} | {np.median(a[:, 5]):10.2f}")
