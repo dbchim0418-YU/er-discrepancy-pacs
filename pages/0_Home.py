@@ -15,6 +15,7 @@ import html
 
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 
 from core import cases as C
 from core import dashboard as D
@@ -104,6 +105,7 @@ DASH_CSS = """<style>
   letter-spacing:normal; text-transform:none; display:inline-block; white-space:nowrap; -webkit-font-feature-settings:'liga'; }
 /* 큰 판 하나 = 위 세이지 판 + 아래 검은 판. 앱 공통 검은 판(app.py)을 여백 없이 꽉 채운다 */
 .stMainBlockContainer { padding:0 0 2.2rem !important; }
+.st-key-home_fx { display:none; }
 .st-key-home_panel { overflow:clip; gap:0 !important; background:#0D0D0D; margin-top:-1rem; }
 .stMainBlockContainer [data-testid="stExpander"] { margin:0 28px; }
 .st-key-home_top { background:radial-gradient(110% 95% at 52% 42%, #B3BAB1 0%, #8C9489 52%, #6A7268 100%);
@@ -154,21 +156,27 @@ DASH_CSS = """<style>
 /* 그래프 점·막대에 마우스를 올리면 뜨는 케이스 상자 */
 .chart { position:relative; }
 .chart .hv { position:absolute; top:0; bottom:14px; cursor:default; border-radius:10px; }
-.chart .hv:hover, .chart .hv:focus { background:rgba(255,255,255,.07); outline:none; }
+.chart .hv { cursor:pointer; }
+.chart .hv:hover, .chart .hv:focus-visible { background:rgba(255,255,255,.07); outline:none; }
 .tip { display:none; position:absolute; bottom:calc(100% + 6px); left:50%; transform:translateX(-50%); z-index:20;
-  min-width:170px; max-width:230px; background:#0D0D0D; color:#FFFFFF; border-radius:14px; padding:10px 12px;
+  min-width:200px; max-width:260px; width:max-content; background:#0D0D0D; color:#FFFFFF; border-radius:14px; padding:10px 12px;
   font-style:normal; font-size:.7rem; line-height:1.45; text-align:left; box-shadow:0 10px 26px rgba(0,0,0,.35);
   pointer-events:none; white-space:normal; }
 .chart .hv .tip { bottom:auto; top:8%; }
-.hv:hover .tip, .hv:focus .tip, .tk span:hover .tip, .tk span:focus .tip { display:block; }
+/* :focus가 아니라 :focus-visible — 마우스로 누르면 상자가 남지 않고, 키보드(Tab)로 갈 때만 보인다 */
+.hv:hover .tip, .hv:focus-visible .tip, .tk span:hover .tip, .tk span:focus-visible .tip { display:block; }
 .tip strong { display:block; font-weight:600; margin-bottom:6px; }
 .tip ul { list-style:none; margin:0; padding:0; }
-.tip li { display:flex; gap:6px; align-items:center; padding:2px 0; }
+.tip li { display:flex; gap:8px; align-items:center; padding:2px 0; white-space:nowrap; }
+/* 상자가 아래·옆 카드에 가려지지 않게 그래프 카드를 위로 */
+.stElementContainer:has(.chart), .stElementContainer:has(.tk) { position:relative; z-index:6; }
 .tip li i { margin-left:auto; font-style:normal; font-size:.62rem; padding:1px 8px; border-radius:999px; background:#2A2A2A; }
 .tip li i.red { background:#FF5A5F; } .tip li i.lime { background:#CDF545; color:#0D0D0D; }
 .tip small { color:#8A8A8A; }
+.tip small.go { display:block; margin-top:6px; color:#CDF545; }
 .tk span { position:relative; cursor:default; border-radius:8px; }
-.tk span:hover, .tk span:focus { background:rgba(255,255,255,.10); outline:none; }
+.tk span { cursor:pointer; }
+.tk span:hover, .tk span:focus-visible { background:rgba(255,255,255,.10); outline:none; }
 .tk span .tip { bottom:calc(100% + 4px); }
 .tk span:first-child .tip { left:0; transform:none; } .tk span:last-child .tip { left:auto; right:0; transform:none; }
 .chart .hv:first-of-type .tip { left:0; transform:none; } .chart .hv:last-child .tip { left:auto; right:0; transform:none; }
@@ -312,6 +320,36 @@ def home_data(_db, cases_key: str, _cases: list[dict], _now) -> dict:
     return D.load_home_data(_db, _cases, _now)
 
 
+# 그래프의 요일(점·막대)을 누르면: 아래 검은 판의 요일 알약에서 그 요일을 고르고, 그 자리까지 부드럽게 내려간다.
+# st.html은 스크립트를 지우므로 높이 0짜리 components.html에서 바깥 화면(window.parent)에 한 번만 붙인다.
+DAY_JUMP_JS = """<script>
+(() => {
+  const P = window.parent, D = P.document;
+  if (P.__erDayJump) return;
+  P.__erDayJump = true;
+  const go = (el) => {
+    const day = el.dataset.day;
+    el.blur();
+    const btn = [...D.querySelectorAll('.st-key-home_days [data-testid="stButtonGroup"] button')]
+      .find(b => b.textContent.trim() === day);
+    if (btn && btn.getAttribute("aria-checked") !== "true") btn.click();
+    const target = D.querySelector(".st-key-home_dark");
+    if (target) target.scrollIntoView({ behavior: P.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+                                        block: "start" });
+  };
+  D.addEventListener("click", (e) => {
+    const el = e.target.closest && e.target.closest(".chart .hv[data-day], .tk span[data-day]");
+    if (el) go(el);
+  }, true);
+  D.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    const el = e.target.closest && e.target.closest(".chart .hv[data-day], .tk span[data-day]");
+    if (el) { e.preventDefault(); go(el); }
+  }, true);
+})();
+</script>"""
+
+
 def svg_img(svg: str, alt: str, style: str = "") -> str:
     """st.html은 <svg>를 지우므로 data URI <img>로 넣는다."""
     uri = "data:image/svg+xml;base64," + base64.b64encode(svg.encode()).decode()
@@ -356,7 +394,8 @@ def band_chart(weekly: list[dict]) -> str:
             f'{dots}{tag}{labels}</svg>')
     # 요일마다 투명한 세로 칸을 겹쳐서, 마우스를 올리면 그날 최종 판독된 케이스가 뜬다 (st.html은 스크립트 불가 → CSS :hover)
     hits = "".join(f'<span class="hv" style="left:{(x - (w - 24) / 12) / w * 100:.2f}%;width:{(w - 24) / 6 / w * 100:.2f}%" '
-                   f'tabindex="0">{day_tip(r, f"{r["day"]} · 최종 판독 {f}건 · 불일치 {m}건")}</span>'
+                   f'tabindex="0" data-day="{r["day"]}" role="button" aria-label="{r["day"]}요일 케이스 아래에서 보기">'
+                   f'{day_tip(r, f"{r["day"]} · 최종 판독 {f}건 · 불일치 {m}건")}</span>'
                    for x, r, f, m in zip(xs, weekly, finals, miss))
     return (f'<div class="chart">{svg_img(svg, "이번 주 요일별 최종 판독 수(위 선)와 불일치 수(아래 선)", "width:100%")}'
             f'{hits}</div>')
@@ -375,7 +414,7 @@ def day_tip(r: dict, title: str) -> str:
         body = f"<ul>{lines}</ul>" + (f'<small>외 {more}건</small>' if more > 0 else "")
     else:
         body = "<small>최종 판독 없음</small>" if total == 0 else ""
-    return f'<em class="tip" role="tooltip"><strong>{esc(title)}</strong>{body}</em>'
+    return f'<em class="tip" role="tooltip"><strong>{esc(title)}</strong>{body}<small class="go">눌러서 아래에서 보기</small></em>'
 
 
 def left_side(weekly: list[dict], rows: list[dict]) -> None:
@@ -456,7 +495,8 @@ def right_side(summary: list[dict], ai: dict | None, weekly: list[dict]) -> None
     miss = [r["minor"] + r["major"] for r in weekly]
     finals = [r["match"] + r["minor"] + r["major"] for r in weekly]
     mx = max(finals + [1])
-    ticks = "".join(f'<span class="{"on" if r["today"] else ""}" tabindex="0"><i style="height:{4 + m / mx * 36:.0f}px"></i>'
+    ticks = "".join(f'<span class="{"on" if r["today"] else ""}" tabindex="0" data-day="{r["day"]}" role="button" '
+                    f'aria-label="{r["day"]}요일 케이스 아래에서 보기"><i style="height:{4 + m / mx * 36:.0f}px"></i>'
                     f'<i class="dn" style="height:{4 + f / mx * 36:.0f}px"></i>'
                     f'{day_tip(r, f"{r["day"]} · 불일치 {m}건 / 최종 {f}건")}</span>'
                     for r, m, f in zip(weekly, miss, finals))
@@ -605,6 +645,8 @@ def show_dashboard() -> None:
                 center(data["ai"])
             with right:
                 right_side(C.home_summary(cases, user, now), data["ai"], data["weekly"])
+        with st.container(key="home_fx"):   # 화면에 안 보이는 칸 (요일 누르면 아래로 가는 스크립트만)
+            components.html(DAY_JUMP_JS, height=0)
         with st.container(key="home_dark"):
             dark_zone(rows, data["weekly"], data["timeline"], now)
 
