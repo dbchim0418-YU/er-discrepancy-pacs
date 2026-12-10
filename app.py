@@ -96,6 +96,30 @@ button[kind="primary"], button[kind="primaryFormSubmit"] { box-shadow: 5px 5px 1
    판독 화면의 "최종 판독 전"·"불일치 없음"(#5F6670, 밝은 화면용 회색)은 검은 판에서 안 보여서 밝은 회색으로 */
 .stMainBlockContainer [data-testid="stCaptionContainer"] { opacity: .78; }
 .stMainBlockContainer span[style*="#5F6670" i], .stMainBlockContainer span[style*="rgb(95, 102, 112)"] { color: #A3A9B1 !important; }
+/* 좁은 창(휴대폰·좁은 브라우저): 위 메뉴 알약이 숨으면 ☰ 버튼으로 왼쪽 메뉴를 연다 (12/11 주연)
+   Streamlit이 좁을 때 위 메뉴를 왼쪽 사이드바로 옮기는데, 여는 버튼이 흐린 »라 안 보여서 검은 동그라미 ☰로 바꾼다 */
+[data-testid="stExpandSidebarButton"] { width: 40px; height: 40px; border-radius: 50%; background: #0D0D0D; }
+[data-testid="stExpandSidebarButton"] > * { display: none; }
+[data-testid="stExpandSidebarButton"]::before { content: "menu"; font-family: "Material Symbols Rounded"; font-size: 22px;
+  color: #FFFFFF; line-height: 1; }
+[data-testid="stSidebar"] [data-testid="stSidebarNavLink"] * { color: #F2F2F2; }
+[data-testid="stSidebar"] [data-testid="stSidebarNavLink"][aria-current="page"] { background: #CDF545; }
+[data-testid="stSidebar"] [data-testid="stSidebarNavLink"][aria-current="page"] * { color: #0D0D0D; }
+[data-testid="stSidebar"] [data-testid="stSidebarLogo"], [data-testid="stSidebar"] [data-testid="stLogo"] { filter: invert(1); }
+.stApp:has([data-testid="stSidebar"][data-collapsed="false"]) .st-key-app_user_bar { display: none; }
+@media (max-width: 640px) {
+  [data-testid="stExpandSidebarButton"] { position: fixed; right: 1rem; top: .9rem; z-index: 999992; }
+  .st-key-app_user_bar { right: 4.1rem !important; }
+  .st-key-app_user_bar button { max-width: 46vw; }
+  .st-key-app_user_bar button p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .stMainBlockContainer { padding: 1.6rem 1.1rem 2rem !important; border-radius: 22px 22px 0 0; }
+  .stElementContainer:has(h1) { margin: -2.6rem -1.1rem .6rem; width: calc(100% + 2.2rem) !important; padding: 36px 1.1rem 28px; }
+  .stElementContainer:has(h1):has(+ .stElementContainer [data-testid="stCaptionContainer"]) { padding-bottom: 76px; }
+  .stElementContainer:has(h1) h1 { font-size: 1.6rem; }
+  .stElementContainer:has(h1) + .stElementContainer:has([data-testid="stCaptionContainer"]) { margin-top: -84px; }
+  [role="tablist"] { flex-wrap: wrap; }
+  [data-testid="stMetricValue"] { font-size: 1.5rem; }
+}
 .st-key-app_fx { display: none; }
 .st-key-app_user_bar { position: fixed; top: 0.9rem; right: 1.5rem; width: auto !important; z-index: 999991; }
 .st-key-app_user_bar button { background: #FFFFFF; color: #1A1A1A; border: none; box-shadow: none; border-radius: 999px; font-weight: 600;

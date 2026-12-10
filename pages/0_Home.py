@@ -281,6 +281,23 @@ DASH_CSS = """<style>
 .bc .pf .mi { font-size:15px; color:#CDF545; }
 .bc .pf span:last-child { color:#FFFFFF; }
 .bc .gr, .tags span { white-space:nowrap; flex:none; }
+/* 좁은 창: 1100px 아래에선 세 칸(그래프·X-ray·현황)이 끼어 보이므로 세로로 한 줄씩 쌓는다 */
+@media (max-width: 1100px) {
+  .st-key-home_top [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"]) { flex-direction:column !important; align-items:center; }
+  .st-key-home_top [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] { width:100% !important; max-width:620px; flex:1 1 auto !important; }
+  .stMainBlockContainer:has(.st-key-home_panel) { padding:0 0 2rem !important; }
+  .gl[style*="margin-top:58px"], .st-key-home_status { margin-top:0 !important; }
+  .hello { flex-direction:column; align-items:flex-start; }
+  .gl2 { grid-template-columns:1fr; }
+  .st-key-home_bar { flex-wrap:wrap !important; width:auto !important; justify-content:center; }
+  .st-key-home_top, .st-key-home_dark { padding-left:16px !important; padding-right:16px !important; }
+}
+@media (max-width: 460px) {
+  .pillid { display:none; }
+  .st-key-home_seg { flex-direction:column !important; border-radius:18px; }
+  .st-key-home_seg > div { width:100% !important; }
+  .gl3 .cap { font-size:.62rem; }
+}
 /* 창이 좁을 때: 카드 줄 수를 줄여서 글자·동그라미가 겹치지 않게 (3·4칸 → 2칸 → 1칸) */
 @media (max-width: 1200px) {
   .cards { grid-template-columns:repeat(2,1fr); }
