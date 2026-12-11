@@ -584,6 +584,9 @@ def ring(step: int, total: int = 5) -> str:
 def dark_zone(rows: list[dict], weekly: list[dict], timeline: list[dict], now) -> None:
     """검은 판: 요일 알약 · 케이스 목록 버튼 · 개수 / 처리할 케이스 카드 / 불일치 대조판."""
     today = next((r["day"] for r in weekly if r["today"]), WEEKDAYS[0])
+    # 요일 알약은 위 '이번 주 판독' 그래프와 같은 기준: 이번 주 월요일 0시(한국)부터.
+    # 예전엔 '최근 7일'이라 지난주 금요일 케이스가 이번 주 '금'에 잡혀 그래프(0건)와 어긋났다.
+    monday = D.week_start(now)
     with st.container(horizontal=True, key="home_tools"):
         with st.container(key="home_days", width="content"):
             day = st.segmented_control("요일", list(WEEKDAYS), default=today, key="home_day",
@@ -592,7 +595,7 @@ def dark_zone(rows: list[dict], weekly: list[dict], timeline: list[dict], now) -
             st.switch_page("pages/1_Cases.py")
         st.space("stretch")
         picked = [r for r in rows if r.get("visit_at") and WEEKDAYS[C.to_kst(r["visit_at"]).weekday()] == day
-                  and (now - r["visit_at"]).days < 7] if day else rows
+                  and r["visit_at"] >= monday] if day else rows
         st.html(f'<div class="cnt">{len(picked):02d} <small>/ {len(rows):02d} 처리할 케이스</small></div>')
 
     st.html('<div class="dsec">처리할 케이스</div>')

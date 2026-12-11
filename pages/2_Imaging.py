@@ -20,7 +20,7 @@ from core.auth import require_login
 from core.db import get_db
 from core.image_io import SUPPORTED_FORMATS, ImageFormatError, load_image, to_png_bytes
 from core.storage import StorageError, read_file
-from core.ui import RED
+from core.ui import LIME, RED
 from core.viewer import show_image
 from imaging import ai as AI
 from imaging import ai_store
@@ -28,6 +28,8 @@ from imaging import history as H
 from imaging.algorithms import ALGORITHMS, MAX_STEPS, PARAM_SPECS, PRESETS, describe_steps, run_steps
 from imaging.roi import compare_roi, validate_roi
 from workflow.state import STATE_LABELS
+
+HIST_ORIGINAL = "#A1A1AA"   # 히스토그램 원본 선: 검은 판 보조 회색 (홈·판독 화면과 같은 회색)
 
 ALGO_LABELS = {
     "clahe": "CLAHE · 대비 올리기",
@@ -158,10 +160,12 @@ def show_roi_stats(c: dict, title: str) -> None:
     st.markdown(f"**ROI 통계** · {roi['w']}×{roi['h']} = {c['before']['pixel_count']:,}픽셀")
     st.dataframe(table.style.format("{:.1f}"), width="stretch")
 
-    st.markdown("**ROI 히스토그램** · 밝기(0~255)별 픽셀 수")
-    hist = pd.DataFrame({"원본": c["before"]["histogram"], f"결과 ({title})": c["after"]["histogram"]})
+    # 범례는 "원본"·"결과" 두 글자로 짧게 (처리 단계 이름은 위 제목에): 2단계 이름이 길면 범례가 겹쳤다.
+    # 색도 나눈다: 원본 = 회색, 결과 = 라임 (검은 판에서 둘 다 파랑이면 원본이 안 보였다)
+    st.markdown(f"**ROI 히스토그램** · 밝기(0~255)별 픽셀 수 · 결과 = {title}")
+    hist = pd.DataFrame({"원본": c["before"]["histogram"], "결과": c["after"]["histogram"]})
     hist.index.name = "밝기"
-    st.line_chart(hist, height=220)
+    st.line_chart(hist, height=220, color=[HIST_ORIGINAL, LIME])
 
 
 # ----- 영상 고르기 -----
