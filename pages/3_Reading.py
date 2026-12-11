@@ -252,7 +252,7 @@ with left:
             st.error(str(exc))
         try:   # 이 케이스 영상을 영상처리 화면에서 바로 연다 (PR #38의 ?case=)
             st.page_link("pages/2_Imaging.py", label="이 케이스를 영상처리(흉막선 강조 보기)에서 열기",
-                         query_params={"case": case_id})
+                         query_params={"case": case_id}, icon=":material/tune:")   # 홈 "흉막선 강조" 버튼과 같은 아이콘
         except Exception:   # 메뉴에 없는 실행 환경(단독 실행·테스트)에서는 안내만
             st.caption("흉막선 강조 보기는 '영상처리' 메뉴에서 볼 수 있습니다.")
     else:
