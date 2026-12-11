@@ -20,6 +20,7 @@ from core.auth import require_login
 from core.db import get_db
 from core.image_io import SUPPORTED_FORMATS, ImageFormatError, load_image, to_png_bytes
 from core.storage import StorageError, read_file
+from core.ui import RED
 from core.viewer import show_image
 from imaging import ai as AI
 from imaging import ai_store
@@ -299,7 +300,7 @@ def ai_section(db, image) -> None:
         with b:
             if r["flag"]:
                 st.markdown(
-                    f'<span style="color:#B42318;font-weight:600">기흉 의심 — 다시 확인하세요</span> '
+                    f'<span style="color:{RED};font-weight:600">기흉 의심 — 다시 확인하세요</span> '
                     f'(점수 {r["score"]:.3f} ≥ 기준 {r["threshold"]})', unsafe_allow_html=True)
             else:
                 st.markdown(f"기흉 의심 낮음 (점수 {r['score']:.3f} < 기준 {r['threshold']})")
