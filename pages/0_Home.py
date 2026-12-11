@@ -23,7 +23,7 @@ from core.auth import ROLES, auth_mode, get_current_user, login_fake, login_fire
 from core.db import get_db
 from core.image_io import load_image
 from core.storage import read_file
-from core.ui import DISCLAIMER, GRADE_LABELS, MUTED, grade_cell_style, overdue_cell_style
+from core.ui import DISCLAIMER, GRADE_LABELS, MUTED, RED, grade_cell_style, overdue_cell_style
 
 WEEKDAYS = "월화수목금토일"
 
@@ -98,7 +98,8 @@ def show_login() -> None:
 #   아래 검은 판: 요일 알약 + 케이스 수, 처리할 케이스 카드(진행 단계 고리), 불일치 대조판(예비 → 최종)
 #   강조색은 라임 #CDF545 하나, 중대·기한 초과만 빨강
 
-LIME, RED = "#CDF545", "#FF5A5F"
+# 검은 판 위 보조 글자색. core.ui MUTED(#5B6168)는 흰 바탕용이라 여기선 흐려서 따로 둔다
+SUB_DARK = "#A1A1AA"
 
 DASH_CSS = """<style>
 .mi { font-family:'Material Symbols Rounded'; font-weight:normal; font-style:normal; font-size:20px; line-height:1;
@@ -171,8 +172,8 @@ DASH_CSS = """<style>
 /* 상자가 아래·옆 카드에 가려지지 않게 그래프 카드를 위로 */
 .stElementContainer:has(.chart), .stElementContainer:has(.tk) { position:relative; z-index:6; }
 .tip li i { margin-left:auto; font-style:normal; font-size:.62rem; padding:1px 8px; border-radius:999px; background:#2A2A2A; }
-.tip li i.red { background:#FF5A5F; } .tip li i.lime { background:#CDF545; color:#0D0D0D; }
-.tip small { color:#8A8A8A; }
+.tip li i.red { background:__RED__; } .tip li i.lime { background:#CDF545; color:#0D0D0D; }
+.tip small { color:__SUB__; }
 .tip small.go { display:block; margin-top:6px; color:#CDF545; }
 .tk span { position:relative; cursor:default; border-radius:8px; }
 .tk span { cursor:pointer; }
@@ -209,7 +210,7 @@ DASH_CSS = """<style>
 .nx .meta { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
 .nx .meta span { border:1px solid rgba(255,255,255,.55); border-radius:999px; padding:4px 11px; font-size:.7rem; white-space:nowrap; }
 .nx .meta span.on { background:#CDF545; border-color:#CDF545; color:#0D0D0D; }
-.nx .meta span.red { background:#FF5A5F; border-color:#FF5A5F; }
+.nx .meta span.red { background:__RED__; border-color:__RED__; }
 .nx .due { display:flex; gap:6px; align-items:center; font-size:.74rem; margin-top:14px; opacity:.9; }
 .nx .due .mi { font-size:16px; }
 /* 가운데 X-ray: 둥근 모서리 네모 */
@@ -245,8 +246,8 @@ DASH_CSS = """<style>
 .st-key-home_to_cases button * { color:inherit !important; }
 .st-key-home_to_cases button:hover { border-color:#CDF545 !important; color:#CDF545 !important; }
 .cnt { color:#FFFFFF; font-size:1.9rem; font-weight:300; white-space:nowrap; text-align:right; }
-.cnt small { font-size:.8rem; color:#8A8A8A; }
-.dsec { color:#8A8A8A; font-size:.78rem; margin:6px 0 -2px; }
+.cnt small { font-size:.8rem; color:__SUB__; }
+.dsec { color:__SUB__; font-size:.78rem; margin:6px 0 -2px; }
 .dsec::before { content:""; display:inline-block; width:6px; height:6px; border-radius:50%; background:#CDF545;
   margin-right:8px; vertical-align:middle; }
 .cards { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; }
@@ -255,26 +256,26 @@ DASH_CSS = """<style>
 .cd .tp { display:flex; gap:12px; align-items:center; grid-column:1 / 3; }
 .cd .lg { width:40px; height:40px; border-radius:12px; background:#FFFFFF; color:#0D0D0D; display:flex; align-items:center;
   justify-content:center; flex:none; }
-.cd .lg.red { background:#FF5A5F; color:#FFFFFF; }
+.cd .lg.red { background:__RED__; color:#FFFFFF; }
 .cd .tp b { display:block; font-size:1.02rem; font-weight:500; }
-.cd .tp small { display:block; font-size:.72rem; color:#8A8A8A; margin-top:2px; }
+.cd .tp small { display:block; font-size:.72rem; color:__SUB__; margin-top:2px; }
 .tags { display:flex; flex-wrap:wrap; gap:6px; align-content:flex-start; margin-top:8px; min-width:0; }
 .tags span { border:1px solid #333; border-radius:999px; padding:5px 11px; font-size:.7rem; color:#DADADA; white-space:nowrap; }
-.tags span.red { border-color:#FF5A5F; color:#FF5A5F; }
+.tags span.red { border-color:__RED__; color:__RED__; }
 .ring { position:relative; width:104px; height:104px; margin-top:4px; }
 .ring div { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; }
-.ring div b { font-size:1.5rem; font-weight:400; } .ring div b small { font-size:.75rem; color:#8A8A8A; }
-.ring div span { font-size:.62rem; color:#8A8A8A; }
-.cd .ft { grid-column:1 / 3; font-size:.7rem; color:#8A8A8A; display:flex; gap:6px; align-items:center; margin-top:4px; }
+.ring div b { font-size:1.5rem; font-weight:400; } .ring div b small { font-size:.75rem; color:__SUB__; }
+.ring div span { font-size:.62rem; color:__SUB__; }
+.cd .ft { grid-column:1 / 3; font-size:.7rem; color:__SUB__; display:flex; gap:6px; align-items:center; margin-top:4px; }
 .cd .ft .mi { font-size:15px; }
-.cd .ft.late { color:#FF5A5F; }
-.empty { color:#8A8A8A; padding:14px 4px; font-size:.88rem; }
+.cd .ft.late { color:__RED__; }
+.empty { color:__SUB__; padding:14px 4px; font-size:.88rem; }
 .brd { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; }
 .bc { background:#161616; border:1px solid #2A2A2A; border-radius:18px; padding:14px 16px; color:#FFFFFF; min-width:0; }
 .bc .r1 { display:flex; justify-content:space-between; align-items:center; gap:8px; }
 .bc .gr { border-radius:999px; padding:3px 10px; font-size:.68rem; font-weight:600; background:#CDF545; color:#0D0D0D; }
-.bc.major .gr { background:#FF5A5F; color:#FFFFFF; }
-.bc .r1 small { font-size:.68rem; color:#8A8A8A; white-space:nowrap; } .bc .r1 small.late { color:#FF5A5F; }
+.bc.major .gr { background:__RED__; color:#FFFFFF; }
+.bc .r1 small { font-size:.68rem; color:__SUB__; white-space:nowrap; } .bc .r1 small.late { color:__RED__; }
 .bc b { display:block; font-size:.9rem; font-weight:500; margin-top:10px; }
 .bc .pf { display:grid; grid-template-columns:1fr auto 1fr; gap:6px; align-items:center; margin-top:8px; font-size:.7rem; }
 .bc .pf span { color:#BDBDBD; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -321,6 +322,8 @@ DASH_CSS = """<style>
 .st-key-home_days [data-testid="stButtonGroup"] button[aria-checked="true"] { background:#CDF545 !important;
   box-shadow:inset 3px 3px 7px #9DBE2E, inset -3px -3px 7px #F0FF7A; }
 </style>"""
+# 빨강은 core.ui RED 하나로 (케이스 표와 같은 색), 검은 판 보조 글자는 읽히게 밝은 회색 (12/11 채민 리뷰)
+DASH_CSS = DASH_CSS.replace("__RED__", RED).replace("__SUB__", SUB_DARK)
 
 # 처리 단계 고리: 접수 → 예비 → 최종 → 재연락 → 종료 (5단계 중 몇 번째까지 왔나)
 STATE_STEP = {"RECEIVED": 1, "PRELIM_DONE": 2, "FINAL_IN_PROGRESS": 2, "FINAL_DONE": 3, "NEEDS_REVIEW": 3,
