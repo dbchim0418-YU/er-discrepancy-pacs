@@ -9,7 +9,7 @@ import streamlit as st
 from core import cases as C
 from core.auth import require_login, require_role
 from core.db import get_db
-from core.ui import overdue_cell_style
+from core.ui import GRADE_LABELS, LIME, RED, grade_cell_style, overdue_cell_style
 from workflow import actions as A
 from workflow import state as S
 from workflow.discrepancy import CALLBACK_RESULT_LABELS, callback_progress
@@ -94,9 +94,18 @@ with tab_assign:
 
 # ----- 불일치·재연락 현황 -----
 with tab_callback:
+    # 중대 = 빨강, 경미 = 라임 (홈 대조판·케이스 표와 같은 색, core/ui.py). 숫자와 왼쪽 띠에 색을 준다
+    st.html(f"""<style>
+.st-key-admin_m_major [data-testid="stMetricValue"] {{ color:{RED}; }}
+.st-key-admin_m_minor [data-testid="stMetricValue"] {{ color:{LIME}; }}
+.st-key-admin_m_major [data-testid="stMetric"] {{ box-shadow: inset 4px 0 0 {RED}; }}
+.st-key-admin_m_minor [data-testid="stMetric"] {{ box-shadow: inset 4px 0 0 {LIME}; }}
+</style>""")
     c1, c2, c3 = st.columns(3)
-    c1.metric("중대 불일치(누적)", counts["major"])
-    c2.metric("경미 불일치(누적)", counts["minor"])
+    with c1.container(key="admin_m_major"):
+        st.metric("중대 불일치(누적)", counts["major"])
+    with c2.container(key="admin_m_minor"):
+        st.metric("경미 불일치(누적)", counts["minor"])
     c3.metric("확인 필요(경미 · 재연락 대상 아님)", counts["needs_review"])
 
     st.markdown("**재연락 필요** · 기한이 가까운 순")
@@ -106,12 +115,14 @@ with tab_callback:
         df = pd.DataFrame([{
             "케이스": c["case_id"],
             "환자": c["patient_id"],
+            "불일치": GRADE_LABELS.get(c.get("discrepancy_grade"), "-"),
             "재연락 기한(한국)": fmt_time(c.get("callback_due_at")),
             "남은 시간": C.callback_due_text(c, now)[0],
             # 검증 실험(12/4): 부재 기록이 있으면 '연락함'으로 착각 → 진행 상황을 글로 보여 준다
             "연락 진행": callback_progress(A.get_latest_discrepancy(db, c)),
         } for c in board])
-        st.dataframe(df.style.map(overdue_cell_style, subset=["남은 시간"]), hide_index=True, width="stretch")
+        styled = df.style.map(grade_cell_style, subset=["불일치"]).map(overdue_cell_style, subset=["남은 시간"])
+        st.dataframe(styled, hide_index=True, width="stretch")
     else:
         st.info("재연락이 필요한 케이스가 없습니다.")
 
