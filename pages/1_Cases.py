@@ -20,7 +20,7 @@ from workflow.state import RECEIVED, STATE_LABELS
 EXTS = sorted({e.lstrip(".") for e in SUPPORTED_FORMATS})
 
 user = require_login()
-st.subheader("케이스", anchor=False)
+st.title("케이스", anchor=False)
 st.caption(DISCLAIMER)
 
 db = get_db()

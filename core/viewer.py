@@ -16,7 +16,8 @@ from __future__ import annotations
 from typing import Optional
 
 import numpy as np
-import plotly.express as px
+import plotly.graph_objects as go
+from _plotly_utils.data_utils import image_array_to_data_uri
 import streamlit as st
 
 from imaging.roi import validate_roi
@@ -50,9 +51,16 @@ def roi_rect_shape(roi: dict) -> dict:
     )
 
 
+@st.cache_data(show_spinner=False, max_entries=8)
+def _png_uri(image: np.ndarray) -> str:
+    # 큰 X-ray(약 2800×2300)는 PNG 만들기에 한 장 0.15~0.2초가 걸려서, 같은 영상이면 다시 만들지 않는다.
+    # (영상처리 화면은 원본·결과 두 장을 매번 다시 그려서 메뉴를 누를 때마다 느렸다)
+    return image_array_to_data_uri(image)
+
+
 def _figure(image: np.ndarray, title: str, roi: Optional[dict] = None):
-    # binary_string=True: 숫자 배열 대신 PNG(무손실)로 보내 전송량을 줄인다.
-    fig = px.imshow(image, zmin=0, zmax=255, binary_string=True)
+    # 숫자 배열 대신 PNG(무손실)로 보내 전송량을 줄인다. px.imshow(binary_string=True)와 같은 그림이다.
+    fig = go.Figure(go.Image(source=_png_uri(image), name="0"))
     fig.update_traces(hovertemplate="x: %{x}<br>y: %{y}<extra></extra>")  # PNG라 픽셀 값은 없음
     fig.update_layout(
         title=dict(text=title, font=dict(color=VIEWER_TEXT, size=13)),

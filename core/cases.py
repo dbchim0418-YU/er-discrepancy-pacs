@@ -232,9 +232,10 @@ def home_rows(cases: Iterable[dict], user: dict, now: Optional[dt.datetime] = No
 
 
 def home_summary(cases: Iterable[dict], user: dict, now: Optional[dt.datetime] = None) -> list[dict]:
-    """홈 화면 '오늘의 할 일' 숫자. 역할마다 3개. [{label, value, help, alert?}]
+    """홈 화면 '오늘의 할 일' 숫자. 역할마다 3개. [{label, value, help, cases, alert?}]
 
     alert=True면 화면에서 숫자를 빨갛게 하고 '확인 필요'를 붙인다.
+    cases는 그 숫자에 들어간 케이스 문서 목록 (홈에서 칸을 누르면 어떤 케이스인지 보여준다).
 
     er           내가 등록하고 예비 판독 전 / 재연락 필요 / 재연락 기한 초과
     radiologist  나에게 배정된 최종 판독 대기 / 내가 판독 중 / 내 케이스 중대 불일치
@@ -244,40 +245,40 @@ def home_summary(cases: Iterable[dict], user: dict, now: Optional[dt.datetime] =
     rows = list(cases)
     uid = user.get("uid")
 
-    def count(pred) -> int:
-        return sum(1 for c in rows if pred(c))
+    def item(label: str, pred, help_text: str, alert: bool = False) -> dict:
+        picked = [c for c in rows if pred(c)]
+        out = {"label": label, "value": len(picked), "help": help_text, "cases": picked}
+        if alert:
+            out["alert"] = len(picked) > 0
+        return out
 
     def overdue(c) -> bool:
         due = c.get("callback_due_at")
         return c.get("state") == NEEDS_CALLBACK and due is not None and due < now
 
-    callback = count(lambda c: c.get("state") == NEEDS_CALLBACK)
-    late = count(overdue)
+    callback = lambda c: c.get("state") == NEEDS_CALLBACK  # noqa: E731
 
     if user.get("role") == "er":
         return [
-            {"label": "예비 판독 대기", "value": count(lambda c: c.get("state") == RECEIVED and c.get("created_by") == uid),
-             "help": "내가 등록했고 아직 예비 판독을 마치지 않은 케이스"},
-            {"label": "재연락 필요", "value": callback, "help": "중대 불일치로 환자 재연락이 필요한 케이스"},
-            {"label": "재연락 기한 지남", "value": late, "help": "재연락 기한(판정 후 24시간)이 지난 케이스",
-             "alert": late > 0},
+            item("예비 판독 대기", lambda c: c.get("state") == RECEIVED and c.get("created_by") == uid,
+                 "내가 등록했고 아직 예비 판독을 마치지 않은 케이스"),
+            item("재연락 필요", callback, "중대 불일치로 환자 재연락이 필요한 케이스"),
+            item("재연락 기한 지남", overdue, "재연락 기한(판정 후 24시간)이 지난 케이스", alert=True),
         ]
     if user.get("role") == "radiologist":
         mine = lambda c: c.get("assigned_radiologist_uid") == uid  # noqa: E731
         return [
-            {"label": "최종 판독 대기", "value": count(lambda c: mine(c) and c.get("state") == PRELIM_DONE),
-             "help": "나에게 배정됐고 예비 판독이 끝난 케이스"},
-            {"label": "판독 중", "value": count(lambda c: mine(c) and c.get("state") == FINAL_IN_PROGRESS),
-             "help": "내가 최종 판독을 시작한 케이스"},
-            {"label": "중대 불일치", "value": count(lambda c: mine(c) and c.get("discrepancy_grade") == "major"),
-             "help": "내 케이스 중 예비·최종 판독이 크게 다른 케이스"},
+            item("최종 판독 대기", lambda c: mine(c) and c.get("state") == PRELIM_DONE,
+                 "나에게 배정됐고 예비 판독이 끝난 케이스"),
+            item("판독 중", lambda c: mine(c) and c.get("state") == FINAL_IN_PROGRESS, "내가 최종 판독을 시작한 케이스"),
+            item("중대 불일치", lambda c: mine(c) and c.get("discrepancy_grade") == "major",
+                 "내 케이스 중 예비·최종 판독이 크게 다른 케이스"),
         ]
     return [
-        {"label": "담당 미배정", "value": count(lambda c: c.get("state") in ASSIGN_STATES and not c.get("assigned_radiologist_uid")),
-         "help": "판독 시작 전인데 담당 판독의가 없는 케이스"},
-        {"label": "재연락 필요", "value": callback, "help": "중대 불일치로 환자 재연락이 필요한 케이스"},
-        {"label": "재연락 기한 지남", "value": late, "help": "재연락 기한(판정 후 24시간)이 지난 케이스",
-             "alert": late > 0},
+        item("담당 미배정", lambda c: c.get("state") in ASSIGN_STATES and not c.get("assigned_radiologist_uid"),
+             "판독 시작 전인데 담당 판독의가 없는 케이스"),
+        item("재연락 필요", callback, "중대 불일치로 환자 재연락이 필요한 케이스"),
+        item("재연락 기한 지남", overdue, "재연락 기한(판정 후 24시간)이 지난 케이스", alert=True),
     ]
 
 
