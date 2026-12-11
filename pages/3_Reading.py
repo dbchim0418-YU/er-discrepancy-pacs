@@ -11,6 +11,7 @@ from core.auth import require_login
 from core.db import get_db
 from core.image_io import ImageFormatError, load_image
 from core.storage import read_file
+from core.ui import LIME, RED
 from core.viewer import show_image
 from workflow import actions as A
 from workflow import ai_check as AIC
@@ -23,7 +24,9 @@ FINDING_LABELS = {"absent": "없음", "suspected": "의심", "present": "있음"
 SIDE_LABELS = {"left": "좌", "right": "우", "both": "양쪽", "none": "-"}
 SIZE_LABELS = {"small": "작음", "large": "큼"}
 GRADE_TEXT = {"major": "중대 불일치", "minor": "경미 불일치"}
-GRADE_COLOR = {"major": "#B42318", "minor": "#B54708"}
+# 검은 판 디자인(#72)에 맞춘 색. 배지는 밝은 바탕 + 검은 글자 (대비 중대 7.0:1, 경미 15.5:1)
+GRADE_COLOR = {"major": RED, "minor": LIME}
+SOFT_TEXT = "#A1A1AA"  # 검은 바탕 보조 글자 (대비 7.6:1, 홈과 같은 회색)
 CALLBACK_LABELS = {"reached": "연락 완료", "no_answer": "부재", "revisit": "재내원 예약"}
 ACTION_ERRORS = (C.ConflictError, C.TransitionError, C.NotFoundError, PermissionError, ValueError)
 
@@ -57,8 +60,8 @@ def reading_text(r) -> str:
 
 def badge(grade) -> str:
     if grade not in GRADE_TEXT:
-        return "<span style='color:#5F6670'>불일치 없음</span>"
-    return (f"<span style='background:{GRADE_COLOR[grade]};color:#fff;padding:2px 8px;"
+        return f"<span style='color:{SOFT_TEXT}'>불일치 없음</span>"
+    return (f"<span style='background:{GRADE_COLOR[grade]};color:#0D0D0D;padding:2px 8px;"
             f"border-radius:4px;font-weight:600'>{GRADE_TEXT[grade]}</span>")
 
 
@@ -229,7 +232,7 @@ with k3:
             progress = callback_progress(top_disc)
             (st.warning if NOT_REACHED in progress else st.caption)(f"재연락: {progress}")
     else:
-        st.markdown("<span style='color:#5F6670'>최종 판독 전</span>", unsafe_allow_html=True)
+        st.markdown(f"<span style='color:{SOFT_TEXT}'>최종 판독 전</span>", unsafe_allow_html=True)
 
 left, right = st.columns([3, 2], gap="large")
 
