@@ -15,7 +15,7 @@ from core.auth import SESSION_KEY
 from tests.fake_firestore import FakeFirestore
 
 PAGE = str(Path(__file__).resolve().parents[1] / "pages" / "2_Imaging.py")
-ER = {"uid": "er1", "role": "er", "name": "응급의1", "email": "er1@test.com"}
+ER = {"uid": "er1", "role": "er", "name": "응급의1", "email": "er1@example.com"}
 
 
 def _run(monkeypatch, db, user=ER):
