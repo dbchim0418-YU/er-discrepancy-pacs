@@ -101,7 +101,8 @@ def validate_roi(roi: dict, shape: tuple[int, int]) -> dict:
         raise ValueError(f"ROI 너비·높이는 1 이상이어야 합니다: w={r['w']}, h={r['h']}")
     if r["x"] < 0 or r["y"] < 0 or r["x"] + r["w"] > width or r["y"] + r["h"] > height:
         raise ValueError(
-            f"ROI가 영상 밖으로 나갑니다: x={r['x']}~{r['x'] + r['w']}, y={r['y']}~{r['y'] + r['h']} "
+            # 화면(st.error)은 마크다운이라 "~"가 두 번 나오면 그 사이가 취소선이 된다 → "–"를 쓴다
+            f"ROI가 영상 밖으로 나갑니다: x={r['x']}–{r['x'] + r['w']}, y={r['y']}–{r['y'] + r['h']} "
             f"(영상 크기: 너비 {width}, 높이 {height})"
         )
     return r
