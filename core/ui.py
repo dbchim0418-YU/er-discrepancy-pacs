@@ -42,7 +42,9 @@ def dicom_summary(meta: dict) -> str:
     view = meta.get("view_position")
     parts.append(VIEW_LABELS.get(view, view) if view else "촬영 방향 정보 없음")
     spacing = meta.get("pixel_spacing")
-    parts.append(f"픽셀 간격 {spacing[0]:.3f} mm" if spacing else "픽셀 간격 정보 없음")
+    # 헤더에 0이 적힌 영상도 있다(pydicom 예제 RG1_UNCR). 0 mm는 실제 값이 아니므로 "정보 없음"으로 보여준다
+    has_spacing = bool(spacing) and spacing[0] > 0
+    parts.append(f"픽셀 간격 {spacing[0]:.3f} mm" if has_spacing else "픽셀 간격 정보 없음")
     if meta.get("width") and meta.get("height"):
         parts.append(f"{meta['width']}×{meta['height']}")
     return " · ".join(parts)
