@@ -61,7 +61,7 @@ def show_login() -> None:
         st.caption("예비 판독과 최종 판독을 비교하고  \n재연락까지 기록합니다.")
         if auth_mode() == "firebase":
             with st.form("auth_login_form", border=False):
-                email = st.text_input("이메일", placeholder="er1@test.com")
+                email = st.text_input("이메일", placeholder="name@example.com")
                 password = st.text_input("비밀번호", type="password")
                 if st.form_submit_button("로그인", type="primary", width="stretch"):
                     try:
