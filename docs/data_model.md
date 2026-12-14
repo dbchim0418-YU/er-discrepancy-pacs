@@ -84,10 +84,10 @@ counters/cases                      채민  케이스 번호 카운터
 | `filename` | string | `sample_01.dcm` | 업로드한 원래 파일 이름 |
 | `format` | string | `dicom` | 항상 `dicom` (2026-12-01 교수님 조건: DICOM만 사용, PNG·JPEG 사용·변환 금지) |
 | `width`, `height` | number | 1024 | 픽셀 크기 |
-| `modality` | string | `CR` | DICOM Modality. `CR`·`DX`만 받는다 (`check_chest_xray`) |
+| `modality` | string | `CR` | DICOM Modality. `CR`·`DX`·`RG`만 받는다 (`check_chest_xray`) |
 | `body_part` | string | `CHEST` | BodyPartExamined. 적혀 있으면 `CHEST`·`THORAX`만, 비어 있으면 `""` |
 | `view_position` | string | `PA` | ViewPosition (`PA`·`AP` 등). 응급실은 누워서 찍는 `AP`가 많아 판독 조건이 다름 |
-| `pixel_spacing` | array | `[0.143, 0.143]` | mm/픽셀 (PixelSpacing, 없으면 ImagerPixelSpacing). 없으면 null. ROI를 mm로 바꿀 때 사용 |
+| `pixel_spacing` | array | `[0.143, 0.143]` | mm/픽셀 (PixelSpacing, 없으면 ImagerPixelSpacing). 없으면 null. 화면·리포트 표시용 (ROI는 픽셀 단위, mm 변환 안 함). 헤더 값이 0이면 화면에 "정보 없음" |
 | `photometric` | string | `MONOCHROME2` | `MONOCHROME1`이면 읽을 때 반전 |
 | `sop_instance_uid` | string | `1.2.276...` | 영상 고유번호. 같은 값이 이미 있으면 업로드 거절 (중복 방지) |
 | `transfer_syntax` | string | `JPEG Baseline (Process 1)` | 압축 방식 |

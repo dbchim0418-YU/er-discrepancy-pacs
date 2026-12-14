@@ -109,3 +109,5 @@ def test_dicom_summary():
             "pixel_spacing": [0.143, 0.143], "width": 1024, "height": 1024}
     assert dicom_summary(meta) == "CR · CHEST · AP(누워서·앉아서 앞→뒤) · 픽셀 간격 0.143 mm · 1024×1024"
     assert "정보 없음" in dicom_summary({})              # DICOM만 받기 전 기록도 화면이 깨지지 않음
+    # 헤더 픽셀 간격이 0인 영상(RG1_UNCR)은 "0.000 mm"가 아니라 "정보 없음"
+    assert "픽셀 간격 정보 없음" in dicom_summary({**meta, "pixel_spacing": [0.0, 0.0]})
