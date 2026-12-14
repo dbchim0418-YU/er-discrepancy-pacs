@@ -92,6 +92,15 @@ def test_bad_roi_is_rejected(roi, message):
         roi_stats(_image(), roi)
 
 
+def test_out_of_image_message_has_no_tilde():
+    # st.error는 마크다운이라 "~"가 두 개 있으면 사이 글자가 취소선으로 보인다
+    with pytest.raises(ValueError) as exc:
+        roi_stats(_image(), {"x": 7, "y": 5, "w": 2, "h": 2})
+    message = str(exc.value)
+    assert "~" not in message
+    assert "x=7–9" in message and "y=5–7" in message
+
+
 def test_bad_image_is_rejected():
     with pytest.raises(ValueError, match="uint8"):
         roi_stats(np.zeros((4, 4), dtype=np.float32), {"x": 0, "y": 0, "w": 1, "h": 1})
