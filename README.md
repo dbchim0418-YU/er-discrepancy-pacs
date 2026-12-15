@@ -18,7 +18,8 @@
 | `pages/2_Imaging.py`, `imaging/` | 주연 | 강조 보기 알고리즘, ROI, RLE 마스크, 처리 이력, AI 기흉 분류 |
 | `pages/3_Reading.py`, `pages/4_Admin.py`, `workflow/` | 예찬 | 상태 전이, 판독, 불일치·재연락, 요약 리포트, 관리자 화면 |
 | `scripts/` | 채민·예찬 | 모의 DICOM 만들기, SIIM 실험 샘플 고르기(채민), 검증 실험 케이스 만들기(예찬) |
-| `experiments/` | 주연 | 알고리즘·AI 비교 실험 (보고서 03장 재료) |
+| `experiments/` | 주연 (실험 8: 예찬) | 알고리즘·AI 비교 실험 (보고서 03장 재료) |
+| `firestore.rules` | 예찬 | Firestore 보안 규칙 (브라우저 직접 접근 차단, 아래 "Firebase DB 설정") |
 | `docs/` | 각자 | 데이터 구조(채민), 상태 규칙·검증 계획·보고서 틀(예찬) |
 | `tests/` | 각자 | 자기 모듈 테스트 |
 
@@ -46,6 +47,40 @@ streamlit run app.py
 
 - AI 모델 가중치(약 94MB)는 처음 AI를 쓸 때 `~/.torchxrayvision/`에 자동으로 받아집니다(인터넷 필요).
 - **로컬에서 등록한 케이스의 영상 파일은 내 PC에만 저장됩니다.** DB(Firestore)는 팀이 같이 쓰므로, 시연·실험용 케이스는 반드시 JCloud 주소에서 등록합니다.
+
+## Firebase DB 설정 (새 Firebase 프로젝트에서 처음부터 만들 때)
+
+1. [Firebase 콘솔](https://console.firebase.google.com)에서 프로젝트를 만든다.
+2. **Authentication** → 로그인 방법 → **이메일/비밀번호** 사용 설정 → 사용자 탭에서 역할별 계정을 만든다(응급의·영상의학과·관리자).
+3. **Firestore Database** → 데이터베이스 만들기(프로덕션 모드). 컬렉션은 앱이 처음 쓸 때 자동으로 생긴다: `users`, `cases`(하위 `history`), `images`, `processing`, `readings`, `discrepancies`, `ai_predictions`, `counters`. 복합 색인은 필요 없다.
+4. **보안 규칙**: 앱은 서버에서 Admin SDK(서비스 계정)로만 DB에 접근하고, 브라우저가 DB에 직접 접근하지 않는다. Admin SDK는 규칙을 거치지 않으므로 클라이언트 접근은 모두 막는다 → 저장소의 `firestore.rules` 내용을 콘솔 → Firestore → 규칙에 붙여넣고 게시.
+5. **역할 문서**: 2번에서 만든 계정마다 Firestore에 `users/{uid}` 문서를 직접 만든다(uid는 Authentication 사용자 탭의 "사용자 UID").
+
+   | 필드 | 값 |
+   | --- | --- |
+   | `name` | 화면에 보일 이름 (예: 응급의 1) |
+   | `role` | `er`(응급의) · `radiologist`(영상의학과) · `admin`(관리자) 중 하나 |
+
+   역할 문서가 없는 계정은 로그인할 때 "등록된 역할이 없는 계정입니다"로 막힌다.
+6. **키를 `secrets.toml`에 넣기** (`.streamlit/secrets.example.toml` 참고)
+   - 프로젝트 설정 → 일반 → **웹 API 키** → `[firebase] web_api_key`
+   - 프로젝트 설정 → 서비스 계정 → **새 비공개 키 생성** → 받은 JSON 값을 `[firebase.service_account]`에 옮겨 적기
+   - `[app] auth_mode = "firebase"`
+   - 받은 JSON 파일과 `secrets.toml`은 GitHub·메신저·AI 채팅에 올리지 않는다(`.gitignore`에 있음).
+
+## 시연 데이터 준비
+
+시연·교수님 확인용 케이스는 **공개 영상만** 쓰고, 반드시 **JCloud 주소에서** 등록한다(로컬에서 올린 영상은 내 PC에만 저장되기 때문).
+
+| 케이스 | 영상 | 받는 곳 |
+| --- | --- | --- |
+| `MOCK-0801` (시연 영상의 케이스) | TCIA COVID-19-AR의 DX 흉부 영상 (AI 경고가 뜨는 영상, 보고서 A.6) | [TCIA COVID-19-AR](https://doi.org/10.7937/tcia.2020.py71-5978) → NBIA Data Retriever로 받기 (CC BY 4.0) |
+| 기능 확인용 추가 케이스 (`MOCK-0802` 등) | `RG1_UNCR.dcm` | pydicom 설치 시 함께 들어 있음: `python -c "from pydicom.data import get_testdata_file as g; print(g('RG1_UNCR.dcm'))"` |
+
+1. 응급의 계정으로 로그인 → 케이스 → 환자 ID `MOCK-0xxx`, 응급 등급·의뢰 내용 입력 → 영상 파일(.dcm) 업로드
+2. 응급의 예비 판독 → 관리자 판독의 배정 → 영상의학과 최종 판독 → (불일치면) 확인 메모·재연락 기록 → 종료 순서로 따라가면 판독 불일치 기능까지 확인할 수 있다. 상태 규칙은 `docs/state_rules.md`.
+3. SIIM-ACR 영상은 대회 규칙상 서버·시연에 쓰지 않는다(아래 "어떤 데이터를 어디에 쓰는지").
+4. 테스트로 만든 `MOCK-9xxx` 케이스는 `python scripts/cleanup_mock.py`로 확인 후 `--yes`로 지운다(`MOCK-0xxx`는 건드리지 않음).
 
 ## 테스트
 

@@ -1,0 +1,12 @@
+rules_version = '2';
+
+// 이 앱은 서버(Streamlit)에서 Firebase Admin SDK로만 Firestore에 접근한다.
+// Admin SDK는 보안 규칙을 거치지 않으므로, 브라우저·앱 SDK의 직접 접근은 모두 막는다.
+// 적용: Firebase 콘솔 → Firestore Database → 규칙 → 아래 내용 붙여넣기 → 게시
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
