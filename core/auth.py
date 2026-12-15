@@ -52,7 +52,7 @@ def login_firebase(email: str, password: str) -> dict:
     """Firebase Authentication 이메일·비밀번호 로그인.
 
     로그인 성공 후 Firestore users/{uid} 문서에서 역할을 읽는다.
-    TODO(채민): users 문서가 없을 때 처리, 토큰 만료 처리.
+    users 문서가 없으면 PermissionError로 로그인을 막는다.
     """
     from core.db import get_db  # Firebase 설정이 있을 때만 불러온다
 

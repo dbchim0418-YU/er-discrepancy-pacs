@@ -7,7 +7,6 @@ get_db()를 None(연결 없음) 또는 가짜 DB로 바꿔서 첫 화면만 확�
 import datetime as dt
 from pathlib import Path
 
-import pytest
 from streamlit.testing.v1 import AppTest
 
 import core.db
