@@ -4,7 +4,8 @@
 다른 사람은 이 파일의 상수를 가져다 쓴다. (문자열을 직접 입력하지 않는다)
 
 구조 (PR #7 리뷰에서 합의)
-- 사람이 하는 전환: check_transition() / can_transition()으로 검사한다. 화면용 change_state()가 쓴다.
+- 사람이 하는 전환: check_transition() / can_transition()으로 검사한다. 화면의 버튼은 workflow/actions.py
+  (save_prelim·start_final·save_final·save_callback·close_case)를 거쳐 이 검사를 쓴다.
 - 시스템이 하는 전환(불일치 판정 결과): judged_state() / rejudged_state()로 다음 상태를 계산한다.
 - 완료된 케이스의 최종 판독 수정: check_final_edit()로 수정할 수 있는 사람인지 먼저 검사한다.
   최종 판독 저장·수정 함수 안에서만 쓴다. 사람이 이 전환을 요청하면 check_transition()이 거절한다.
@@ -268,16 +269,6 @@ def rejudged_state(
         if not reopen:
             return current_state
     return judged_state(new_result["grade"])
-
-
-def change_state(case_id: str, to_state: str, user: dict, payload: Optional[dict] = None) -> tuple[bool, str]:
-    """TODO(예찬): 화면용 상태 변경. 사람 전환만 허용한다(PR #7 리뷰 합의).
-
-    Firestore 트랜잭션 안에서 케이스를 다시 읽고 check_transition()으로 검사한 뒤 바꾸고,
-    cases/{caseId}/history에 (이전 상태, 다음 상태, 실행자, 시각(UTC), 이유)를 남긴다.
-    채민의 DB 함수가 나온 뒤 구현한다.
-    """
-    raise NotImplementedError
 
 
 # ----- 내부 도우미 -----
